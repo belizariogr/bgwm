@@ -231,24 +231,7 @@ impl SettingsApp {
                                     hotkey_help_popup(ui);
                                 }
 
-                                if let Some(err) = &self.error {
-                                    if show_hotkey_help {
-                                        ui.add_space(8.0);
-                                    }
-                                    badge(ui, err.clone(), ERROR);
-                                } else if !self.unavailable_hotkeys.is_empty() {
-                                    if show_hotkey_help {
-                                        ui.add_space(8.0);
-                                    }
-                                    badge(
-                                        ui,
-                                        format!(
-                                            "While an administrator window is focused, these still belong to Windows or another program: {}",
-                                            self.unavailable_hotkeys.join(", ")
-                                        ),
-                                        ERROR,
-                                    );
-                                } else if let Some(status) = &self.status {
+                                if let Some(status) = &self.status {
                                     if show_hotkey_help {
                                         ui.add_space(8.0);
                                     }
@@ -256,6 +239,16 @@ impl SettingsApp {
                                 }
                             });
                         });
+
+                        // These can be long, so they get their own wrapped line.
+                        let problem = self.error.clone().or_else(|| {
+                            (!self.unavailable_hotkeys.is_empty())
+                                .then(|| "Open BGWM as administrator.".to_string())
+                        });
+                        if let Some(problem) = problem {
+                            ui.add_space(8.0);
+                            badge(ui, problem, ERROR);
+                        }
                     });
 
                 ui.add_space(16.0);
@@ -1298,7 +1291,7 @@ fn badge(ui: &mut egui::Ui, text: String, color: Color32) {
         .corner_radius(CornerRadius::same(24))
         .inner_margin(Margin::symmetric(12, 6))
         .show(ui, |ui| {
-            ui.label(RichText::new(text).size(13.0).strong().color(color));
+            ui.add(egui::Label::new(RichText::new(text).size(13.0).strong().color(color)).wrap());
         });
 }
 

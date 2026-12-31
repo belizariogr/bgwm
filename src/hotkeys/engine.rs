@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::hook::{KeyboardHook, OnAction, MASK_ID, MASK_KEY, WM_WINDOWS_ACTION};
 use super::registry::{HotkeyApi, KeyCombo, Registry};
 use super::{explorer_keys, foreground, Hotkey, HotkeyAction, Modifiers};
+use crate::window_tracking::is_process_elevated;
 
 pub type HotkeyBindings = Vec<(Hotkey, HotkeyAction)>;
 
@@ -233,6 +234,10 @@ impl EngineThread {
             "hotkeys applied (hook installed: {}), registered by others: {missing:?}",
             self.hook.is_installed()
         );
+        // An elevated hook sees every key, so nothing is lost to the other owners.
+        let blocks_all =
+            self.hook.is_installed() && is_process_elevated(std::process::id()) == Some(true);
+        let missing = if blocks_all { Vec::new() } else { missing };
         let _ = self.events.send(HotkeyEvent::Unavailable(missing));
     }
 }

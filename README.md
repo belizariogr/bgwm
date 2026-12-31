@@ -93,7 +93,7 @@ Exception: while a window running **as administrator** is focused (some games do
 Without that option, a hotkey in those windows works only if BGWM could also register it. For that, BGWM lists its keys in Explorer's `DisabledHotkeys` setting (for your user only), which Explorer reads when you sign in:
 
 - Digits and most letters, such as `Win+1`, work in administrator windows after you sign out and in once.
-- Some never do, such as `Win+A`, `Win+B` and `Win+N`. Settings lists the hotkeys in this situation.
+- Some never do, such as `Win+A`, `Win+B` and `Win+N`.
 - The setting works per key. Using `Win+1` also turns off the Windows shortcuts `Win+Ctrl+1`, `Win+Alt+1`, etc. from the next sign-in.
 
 `Win+L` and `Ctrl+Alt+Del` are reserved by Windows and cannot be replaced.
