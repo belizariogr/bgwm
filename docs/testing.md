@@ -17,6 +17,20 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Pressing **Win alone** still opens the Start menu.
 - [ ] Unregistered combos (e.g. `Win+E` if not configured) keep default OS behavior.
 - [ ] `Win+Shift+N` moves the focused window to workspace N and activates it.
+- [ ] Release Win **before** the number: Start menu stays closed and no digit is typed.
+- [ ] `Win+E`, then `Win+2` without releasing Win: both work.
+- [ ] `Win+L`, unlock, then type normally: Win is not stuck and `Win+2` still works.
+- [ ] Under full CPU load, `Win+N` never activates taskbar items.
+- [ ] After signing out and in once: with an elevated window focused (e.g. Task Manager), switching and moving work.
+- [ ] Repeat the `Win+N` checks with a program that drops injected keys (`LLKHF_INJECTED`): the Start menu stays closed.
+- [ ] Start a program that registers `Win+2` or installs its own keyboard hook (e.g. a virtual machine): `Win+2` still switches, and the program keeps running.
+- [ ] Hold Win, press `1`, `2`, `3`, release: all switch and the Start menu stays closed.
+- [ ] Remove a hotkey in Settings: the Windows shortcut works again at once.
+- [ ] Bind `Win+A`: it works, and Settings lists it as limited in administrator windows.
+- [ ] BGWM run as administrator, elevated window focused: hold Win and press `1`, `4`, `2`; all switch, without signing out first.
+- [ ] Turn on **Start BGWM when Windows starts**: one UAC prompt, BGWM reopens elevated, also after sign-in; after declining it starts without administrator rights; turning it off deletes the task.
+- [ ] Changing hotkeys never restarts Explorer.
+- [ ] Sign out and in: hotkeys and a single tray icon are present.
 
 ## Settings
 

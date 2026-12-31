@@ -20,6 +20,19 @@ pub struct SingleInstance {
 }
 
 impl SingleInstance {
+    /// Waits up to `timeout` for another instance to close.
+    pub fn acquire_within(timeout: std::time::Duration) -> Result<Self, SingleInstanceError> {
+        let end = std::time::Instant::now() + timeout;
+        loop {
+            match Self::acquire() {
+                Err(_) if std::time::Instant::now() < end => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                result => return result,
+            }
+        }
+    }
+
     pub fn acquire() -> Result<Self, SingleInstanceError> {
         let name = wide_null(MUTEX_NAME);
         unsafe {

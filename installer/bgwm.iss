@@ -75,11 +75,36 @@ Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: WizardSilent
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\assets"
 
+[UninstallRun]
+; Gives the keys used by BGWM back to Explorer.
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--release-hotkeys"; Flags: runhidden; RunOnceId: "ReleaseHotkeys"
+
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   LegacyStartupApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
   StartupValueName = 'BGWM';
+
+function HasAdminTask(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\schtasks.exe'), '/query /tn BGWM', '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
+{ Without administrator rights, a BGWM that has them can only be closed through its task. }
+procedure EndAdminTask();
+var
+  ResultCode: Integer;
+begin
+  if HasAdminTask() then
+  begin
+    Exec(ExpandConstant('{sys}\schtasks.exe'), '/end /tn BGWM', '', SW_HIDE,
+      ewWaitUntilTerminated, ResultCode);
+    Sleep(1000);
+  end;
+end;
 
 { Force-close every running BGWM instance (regardless of where it was launched
   from) before files are replaced. Runs without prompting the user. }
@@ -97,6 +122,9 @@ begin
     SW_HIDE,
     ewWaitUntilTerminated,
     ResultCode);
+  { Only if access was denied: ending the task would also close a setup started by BGWM. }
+  if ResultCode = 1 then
+    EndAdminTask();
   Result := '';
 end;
 
@@ -115,7 +143,16 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
 begin
+  if (CurUninstallStep = usUninstall) and HasAdminTask() then
+  begin
+    EndAdminTask();
+    { Windows asks for permission to delete the task. }
+    ShellExec('runas', ExpandConstant('{app}\{#MyAppExeName}'), '--remove-admin-task', '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
   if CurUninstallStep = usPostUninstall then
     RemoveStartupRegistrationIfInstalled();
 end;

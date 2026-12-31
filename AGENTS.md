@@ -21,7 +21,12 @@ BGWM enhances Windows virtual desktops (workspaces) with configurable global hot
 - **Super-key behavior:**
   - When a registered hotkey uses Super (e.g. `Win+E`), only that combo is intercepted; the default OS action for that combo is suppressed (Explorer does not open).
   - Pressing **Super alone** must still open the Start menu normally.
-  - Implement via a low-level keyboard hook (`SetWindowsHookExW` / `WH_KEYBOARD_LL`) or equivalent, registering combos explicitly and passing through unregistered keys.
+  - BGWM hotkeys always win over any other owner (Explorer, games, virtual machines), including programs that ask for them later. Never close or restart another program, Explorer included, to get a hotkey.
+  - Implement via a low-level keyboard hook (`src/hotkeys/hook.rs`), reinstalled every second so it stays in front of other hooks.
+  - While any hotkey uses Win, the hook keeps the physical Win key from Windows. Never open and close the Start menu to hide a problem: it flashes on screen.
+  - Win combos that are not ours are sent as one complete synthetic combo, never leaving Win pressed: that led to a stuck Win key. Anti-cheat software can drop synthetic input silently, so `src/hotkeys/win_key.rs` checks that it arrived and has replacements.
+  - Only an elevated BGWM can block every hotkey while an elevated window is focused; `src/startup/admin.rs` offers it through a scheduled task.
+  - Also register the combos with `RegisterHotKey`: hooks receive nothing while an elevated window is focused. Keys used by Explorer are freed for the next sign-in through its `DisabledHotkeys` setting (`src/hotkeys/explorer_keys.rs`).
   - Take care to not lock Win hotkey.
 
 ### 2. Tray icon and App Icon — current workspace indicator
@@ -63,8 +68,7 @@ BGWM enhances Windows virtual desktops (workspaces) with configurable global hot
 ### 7. Performance and Windows integration
 
 - Prefer **Windows APIs and hooks** over timers/polling:
-  - Low-level keyboard hook for hotkeys (with Super passthrough rules above).
-  - `RegisterHotKey` where sufficient; hook when Super or custom suppression is required.
+  - Low-level keyboard hook plus `RegisterHotKey` for hotkeys (see section 1).
   - Virtual desktop COM interfaces / `VirtualDesktopAccessor`-style patterns if stable.
   - WinEvent hooks for window creation/focus.
 - Minimize allocations on hot paths; keep hook callbacks short (defer work to a channel/thread).
@@ -111,7 +115,7 @@ Update checkboxes as work completes. Do not mark done without implemented, revie
 #### Phase 3 — Global hotkeys
 
 - [x] Hotkey registration and parsing (including Super)
-- [x] Low-level hook: suppress combo defaults, passthrough Super alone
+- [x] Hook + `RegisterHotKey` engine: override any other owner, Super alone untouched
 - [x] Wire switch-workspace and move-window actions
 - [x] Tests for hotkey string parse/normalize
 
@@ -151,7 +155,7 @@ bgwm/
 ├── src/
 │   ├── main.rs              # Entry, tokio/async or message loop as needed
 │   ├── config/              # Schema, load, save
-│   ├── hotkeys/             # Registration, LL hook, Super passthrough
+│   ├── hotkeys/             # Keyboard hook, registration, freeing keys used by Explorer
 │   ├── virtual_desktop/     # COM/API wrapper, switch, move, events
 │   ├── window_tracking/     # Focus, WinEvent, executable resolution
 │   ├── tray/                # Icon, menu, workspace badge

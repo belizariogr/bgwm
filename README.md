@@ -82,11 +82,35 @@ Example config fragment:
 
 Open **Settings** from the tray menu to edit bindings and app rules.
 
+### Hotkeys already used by Windows or other programs
+
+Your BGWM hotkeys always win, even if Windows, a game or a virtual machine registered them first or asks for them later. BGWM never closes or restarts another program (Explorer included) to get a hotkey. Removing the hotkey in BGWM gives it back at once.
+
+Exception: while a window running **as administrator** is focused (some games do), Windows hides the keyboard from normal programs, so Windows may act on your hotkey instead.
+
+**To have the hotkeys work every time, turn on Settings > General > Start BGWM when Windows starts.** BGWM then opens as administrator at sign-in, through a scheduled task. Windows asks for permission once. While it runs, BGWM has administrator rights, and any program that can replace `bgwm.exe` could gain them too. Programs opened by a launch hotkey do not get them.
+
+Without that option, a hotkey in those windows works only if BGWM could also register it. For that, BGWM lists its keys in Explorer's `DisabledHotkeys` setting (for your user only), which Explorer reads when you sign in:
+
+- Digits and most letters, such as `Win+1`, work in administrator windows after you sign out and in once.
+- Some never do, such as `Win+A`, `Win+B` and `Win+N`. Settings lists the hotkeys in this situation.
+- The setting works per key. Using `Win+1` also turns off the Windows shortcuts `Win+Ctrl+1`, `Win+Alt+1`, etc. from the next sign-in.
+
+`Win+L` and `Ctrl+Alt+Del` are reserved by Windows and cannot be replaced.
+
+### Programs that block synthetic keys
+
+BGWM hands other Win combos, such as `Win+E`, back to Windows with synthetic keys. Some programs (e.g. game anti-cheat) block those for the whole computer. BGWM notices it and does the most common ones directly: `Win` alone, `Win+E`, `R`, `D`, `I`, `S`, `Q`, `A`, `N`, `K`, `L`, `Tab`, `Up`, `Down`, `Win+Shift+S` and `Win+Ctrl+Left/Right`. Others, such as `Win+V`, do not work until that program is closed.
+
+### Log
+
+BGWM writes what each hotkey did and which program had the focus to `%USERPROFILE%\.config\bgwm\bgwm.log` (at most two files of 5 MB). Keys typed without the Win key and window titles are not logged.
+
 ## Architecture
 
 BGWM runs as a single background process with a system-tray icon. It uses:
 
-- Low-level keyboard hook (`WH_KEYBOARD_LL`) for global hotkeys with Win-key passthrough rules
+- A low-level keyboard hook for global hotkeys, so they win over any other owner. BGWM keeps the Win key from Windows and hands back what is not a BGWM hotkey, as one complete combo, so Win cannot get stuck. `RegisterHotKey` covers administrator windows, which hooks cannot see
 - `[winvd](https://github.com/ciantic/VirtualDesktopAccessor/tree/rust/)` for desktop switch/move and change notifications
 - WinEvent hooks for new application windows (app-to-workspace rules)
 - `winit` event loop + `tray-icon` for the tray; `eframe`/`egui` for settings

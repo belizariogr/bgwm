@@ -1,3 +1,5 @@
+pub mod admin;
+
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
@@ -26,7 +28,8 @@ pub enum StartupError {
 }
 
 pub fn apply(settings: &StartupSettings) -> Result<(), StartupError> {
-    if !settings.launch_at_login {
+    // The task of `admin` replaces the Run key.
+    if !settings.launch_at_login || admin::is_enabled(settings) {
         remove_run_registry()?;
         remove_legacy_startup_approved()?;
         return Ok(());

@@ -5,6 +5,13 @@ pub use icons::{uses_light_theme, workspace_icon};
 use thiserror::Error;
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{TrayIcon, TrayIconBuilder, TrayIconEvent};
+use windows::core::w;
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_STATE, NIM_ADD, NIM_DELETE, NIS_HIDDEN, NOTIFYICONDATAW,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+};
 
 use crate::virtual_desktop::{MAX_WORKSPACES, WORKSPACE_INDEX_BASE};
 
@@ -16,10 +23,51 @@ const MENU_EXIT: &str = "exit";
 
 #[derive(Debug, Error)]
 pub enum TrayError {
+    #[error("taskbar is not ready")]
+    TaskbarNotReady,
     #[error("tray icon error: {0}")]
     Icon(#[from] tray_icon::Error),
     #[error("tray menu error: {0}")]
     Menu(String),
+}
+
+/// Adds and removes a hidden icon to see whether the taskbar is up.
+fn taskbar_accepts_icons() -> bool {
+    // SAFETY: the window is a plain message-only window destroyed below, and `data` is a
+    // fully initialized structure that outlives the calls.
+    unsafe {
+        let Ok(hwnd) = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            None,
+            WINDOW_STYLE::default(),
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            None,
+            None,
+            None,
+        ) else {
+            return false;
+        };
+        let data = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            uFlags: NIF_STATE,
+            dwState: NIS_HIDDEN,
+            dwStateMask: NIS_HIDDEN,
+            ..Default::default()
+        };
+        let accepted = Shell_NotifyIconW(NIM_ADD, &data).as_bool();
+        if accepted {
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
+        }
+        let _ = DestroyWindow(hwnd);
+        accepted
+    }
 }
 
 pub struct TrayController {
@@ -35,6 +83,12 @@ impl TrayController {
         current_workspace: u32,
         current_icon: Option<crate::font_icons::IconRef>,
     ) -> Result<Self, TrayError> {
+        // `TrayIconBuilder::build` leaks its window on failure, and that window would add
+        // a second icon later, so do not even try before the taskbar is ready.
+        if !taskbar_accepts_icons() {
+            return Err(TrayError::TaskbarNotReady);
+        }
+
         let icon = workspace_icon(current_workspace, current_icon)?;
         let (menu, workspace_items, settings_id, exit_id) =
             build_menu(workspace_count, current_workspace)?;

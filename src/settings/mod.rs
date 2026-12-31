@@ -85,10 +85,14 @@ enum ExecutablePickerAction {
 
 pub struct SettingsApp {
     config: Config,
+    /// Last startup choice for which Windows was asked for permission.
+    asked_admin: Option<bool>,
     workspace_count: u32,
     active_tab: SettingsTab,
     status: Option<String>,
     error: Option<String>,
+    unavailable_hotkeys: Vec<String>,
+    unavailable_hotkeys_read_at: std::time::Instant,
     last_window_size: egui::Vec2,
     window_picker_rule: Option<usize>,
     window_picker_generation: u64,
@@ -106,11 +110,14 @@ impl SettingsApp {
         let last_window_size =
             egui::vec2(config.settings_window.width, config.settings_window.height);
         Self {
+            asked_admin: None,
             config,
             workspace_count,
             active_tab: SettingsTab::General,
             status: None,
             error: None,
+            unavailable_hotkeys: crate::config::load_unavailable_hotkeys(),
+            unavailable_hotkeys_read_at: std::time::Instant::now(),
             last_window_size,
             window_picker_rule: None,
             window_picker_generation: 0,
@@ -132,6 +139,7 @@ impl eframe::App for SettingsApp {
             }
         }
 
+        self.refresh_unavailable_hotkeys(ctx);
         self.draw_header(ctx);
         self.draw_footer(ctx);
 
@@ -169,6 +177,16 @@ impl eframe::App for SettingsApp {
 }
 
 impl SettingsApp {
+    /// The main process updates the list shortly after new hotkeys are saved.
+    fn refresh_unavailable_hotkeys(&mut self, ctx: &egui::Context) {
+        const INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+        if self.unavailable_hotkeys_read_at.elapsed() >= INTERVAL {
+            self.unavailable_hotkeys = crate::config::load_unavailable_hotkeys();
+            self.unavailable_hotkeys_read_at = std::time::Instant::now();
+        }
+        ctx.request_repaint_after(INTERVAL);
+    }
+
     fn draw_header(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("settings_header")
             .frame(
@@ -218,6 +236,18 @@ impl SettingsApp {
                                         ui.add_space(8.0);
                                     }
                                     badge(ui, err.clone(), ERROR);
+                                } else if !self.unavailable_hotkeys.is_empty() {
+                                    if show_hotkey_help {
+                                        ui.add_space(8.0);
+                                    }
+                                    badge(
+                                        ui,
+                                        format!(
+                                            "While an administrator window is focused, these still belong to Windows or another program: {}",
+                                            self.unavailable_hotkeys.join(", ")
+                                        ),
+                                        ERROR,
+                                    );
                                 } else if let Some(status) = &self.status {
                                     if show_hotkey_help {
                                         ui.add_space(8.0);
@@ -251,6 +281,13 @@ impl SettingsApp {
             {
                 self.config.startup.launch_at_login = launch_at_login;
             }
+            ui.label(
+                RichText::new(
+                    "Runs as administrator, so hotkeys work in every window. Windows asks for permission once.",
+                )
+                .small()
+                .color(TEXT_MUTED),
+            );
         });
 
         section_card(ui, "Updates", "", |ui| {
@@ -1038,10 +1075,27 @@ impl SettingsApp {
         self.config.settings_window =
             SettingsWindow::clamp(self.last_window_size.x, self.last_window_size.y);
         self.config.validate()?;
+        let permission = self.update_admin_task();
         crate::config::save(&self.config)?;
         crate::startup::apply(&self.config.startup)
             .map_err(|e| ConfigError::Validation(e.to_string()))?;
-        Ok(())
+        permission.map_err(|e| {
+            ConfigError::Validation(format!(
+                "Saved, but BGWM could not be set to start as administrator: {e}"
+            ))
+        })
+    }
+
+    /// Creates or deletes the task that opens BGWM as administrator with Windows.
+    fn update_admin_task(&mut self) -> Result<(), crate::startup::StartupError> {
+        let startup = &mut self.config.startup;
+        let wanted = startup.launch_at_login;
+        if wanted == crate::startup::admin::is_enabled(startup) || self.asked_admin == Some(wanted)
+        {
+            return Ok(());
+        }
+        self.asked_admin = Some(wanted);
+        crate::startup::admin::set_enabled(startup, wanted)
     }
 }
 

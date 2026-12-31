@@ -40,6 +40,9 @@ impl SettingsWindow {
 pub struct StartupSettings {
     #[serde(default)]
     pub launch_at_login: bool,
+    /// Copy of BGWM that a scheduled task opens as administrator (see `startup::admin`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_executable: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

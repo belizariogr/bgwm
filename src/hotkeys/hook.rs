@@ -1,576 +1,797 @@
-//! Low-level keyboard hook (`WH_KEYBOARD_LL`) for global hotkeys.
+//! Low-level keyboard hook: takes our combos before anyone else sees them.
 //!
-//! # Why a hook instead of `RegisterHotKey`
+//! Windows gives a hotkey to the first program that registers it. The hook runs before that
+//! lookup, so our combos win over Explorer, games and virtual machines without touching
+//! those programs.
 //!
-//! Windows reserves many `Win+N` shortcuts, so registration fails. A low-level hook
-//! lets us override those combos while keeping correct Win-key behavior.
+//! While any hotkey uses Win, Windows never sees the physical Win key: we decide what each
+//! press means and give the rest back (see [`super::win_key`]). So the Start menu cannot open
+//! after a combo, and no other program can react to it.
 //!
-//! # Deferred Win-key strategy
+//! The other modifiers always reach Windows. Win combos started while the hook was blind are
+//! also left to Windows, as it already knows that Win is down.
 //!
-//! 1. **Win key-down** — swallow (OS never sees it yet).
-//! 2. **Registered combo while Win held** — swallow combo key, fire action, remember chord.
-//! 3. **Unregistered combo while Win held** — inject synthetic Win down (unmarked), pass the
-//!    physical key through so OS shortcuts (e.g. Win+E) work; on Win up inject Win up only.
-//! 4. **Win key-up after registered chord** — swallow; inject marked synthetic key-ups to clear
-//!    `GetAsyncKeyState` without opening Start menu.
-//! 5. **Win key-up alone (no chord)** — swallow physical up; inject a synthetic Win
-//!    tap (down + up, unmarked) so Start menu opens normally.
-//! 6. **Injected events** — marked cleanup is swallowed; unmarked injection passes through.
+//! Windows calls hooks from the newest to the oldest, and silently drops one that answers
+//! too late. [`KeyboardHook::refresh`] solves both by installing the hook again.
+//!
+//! Limitation: Windows does not call the hook while an elevated window has focus, unless
+//! BGWM is elevated too. `RegisterHotKey` covers that case (see [`super::engine`]).
 
-use crossbeam_channel::{Receiver, Sender};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::mem::size_of;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-type WakeFn = Arc<dyn Fn(HotkeyAction) + Send + Sync>;
-use std::thread::{self, JoinHandle};
-use thiserror::Error;
-use tracing::{debug, error};
+use tracing::{debug, warn};
 use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL,
-    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    VIRTUAL_KEY, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
+    VK_RWIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION,
-    KBDLLHOOKSTRUCT, LLKHF_INJECTED, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
+    CallNextHookEx, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, HHOOK,
+    KBDLLHOOKSTRUCT, LLKHF_EXTENDED, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
     WM_SYSKEYUP,
 };
 
-use super::{Hotkey, Modifiers};
+use super::registry::{HotkeyAction, KeyCombo};
+use super::win_key::{self, Combo, WindowsAction, OWN_INPUT};
+use super::Modifiers;
 
-const VK_SHIFT_I32: i32 = 0x10;
-const VK_CONTROL_I32: i32 = 0x11;
-const FIRST_KEYBOARD_VK: i32 = 0x08;
-const LAST_KEYBOARD_VK: i32 = 0xFE;
+/// Unassigned key. The engine registers it with every Win/Alt combination, so the tap is
+/// consumed by us and never reaches an application.
+pub(super) const MASK_KEY: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 
-/// Tag for synthetic chord-release events (swallowed so they never reach apps/Start).
-const INJECTED_MARKER: usize = 0x4247_574D;
+/// Ids of the hotkeys for [`MASK_KEY`], above those used for the bindings.
+pub(super) const MASK_ID: i32 = 0xBF00;
 
-type BindingKey = (Modifiers, u16);
+/// Posted to the hook's thread when [`KeyboardHook::run_windows_actions`] must be called.
+pub(super) const WM_WINDOWS_ACTION: u32 = WM_APP + 2;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HotkeyAction {
-    SwitchWorkspace(u32),
-    MoveWindowToWorkspace(u32),
-    LaunchExecutable(String),
+/// Longest gap between auto-repeats of a held key (the slowest Windows setting is ~1 s).
+/// A later key-down is a new press, even if its key-up was missed.
+const REPEAT_WINDOW_MS: u32 = 1_200;
+/// Forgets a modifier only we have seen when the keyboard was idle for this long: its key-up
+/// may have been missed. Held keys auto-repeat, so they do not look idle.
+const UNSEEN_MODIFIER_MS: u32 = 10_000;
+/// The hook is not reinstalled right after a key, as it is working and might be in use.
+const BUSY: Duration = Duration::from_millis(300);
+
+const MODIFIER_KEYS: [VIRTUAL_KEY; 8] = [
+    VK_LCONTROL,
+    VK_RCONTROL,
+    VK_LMENU,
+    VK_RMENU,
+    VK_LSHIFT,
+    VK_RSHIFT,
+    VK_LWIN,
+    VK_RWIN,
+];
+
+pub(super) type OnAction = Rc<dyn Fn(HotkeyAction)>;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Decision {
+    /// Not ours: other hooks and Windows handle it.
+    Pass,
+    /// Goes to Windows, hidden from other hooks.
+    Deliver,
+    Swallow,
+    /// Runs the action, then swallows or delivers the key.
+    Fire {
+        action: HotkeyAction,
+        deliver: bool,
+    },
+    /// Swallows the key and has Windows do something instead.
+    Return(WindowsAction),
+    /// Win or Alt was released while Windows knows nothing about the main key.
+    PassAfterMask,
 }
 
-#[derive(Debug, Clone)]
-pub enum HotkeyEvent {
-    Triggered(HotkeyAction),
-    HookError(String),
+/// Decides what happens to each key. Pure logic.
+#[derive(Default)]
+struct Keys {
+    bindings: HashMap<KeyCombo, HotkeyAction>,
+    /// Combos registered to us: Windows sends them only to our thread.
+    registered: HashSet<KeyCombo>,
+    /// Main keys of our combos that are down.
+    fired: HashSet<u16>,
+    /// Main keys that are down and hidden from Windows.
+    hidden: HashSet<u16>,
+    /// Fired by the hook and also delivered, so a `WM_HOTKEY` for the same press follows.
+    delivered: Option<(u16, u32)>,
+    /// The key that fired last, with the time of its last key-down. Cleared by any other
+    /// key, as only the newest key auto-repeats. Its key-up may never reach us.
+    repeating: Option<(u16, u32)>,
+    /// Modifiers that Windows does not report as pressed although we saw them go down. That
+    /// happens when another hook (e.g. of a virtual machine) keeps them for itself.
+    unseen: [bool; MODIFIER_KEYS.len()],
+    /// Physical Win keys that are down and kept from Windows.
+    win: HashSet<u16>,
+    /// Another key was pressed since Win went down, so its release does nothing.
+    win_used: bool,
+    last_event: u32,
 }
 
-#[derive(Debug, Error)]
-pub enum HotkeyEngineError {
-    #[error("failed to install keyboard hook: {0}")]
-    HookInstall(String),
+impl Keys {
+    /// `is_down` is the state of a key according to Windows, before this event.
+    fn on_key(
+        &mut self,
+        vk: u16,
+        down: bool,
+        time: u32,
+        is_down: impl Fn(VIRTUAL_KEY) -> bool,
+    ) -> Decision {
+        let win_known = is_down(VK_LWIN) || is_down(VK_RWIN);
+        let pressed = self.pressed_modifiers(time, is_down);
+        self.last_event = time;
+
+        if is_win(vk) {
+            if let Some(decision) = self.on_win(vk, down, win_known) {
+                return decision;
+            }
+        } else if down {
+            self.win_used = true;
+        }
+
+        if let Some(i) = MODIFIER_KEYS.iter().position(|key| key.0 == vk) {
+            self.unseen[i] = down;
+            if down {
+                self.repeating = None;
+                self.hidden.clear();
+                return Decision::Pass;
+            }
+            let is_shift = key_is_shift(vk);
+            return if !is_shift && !self.hidden.is_empty() {
+                self.hidden.clear();
+                Decision::PassAfterMask
+            } else {
+                Decision::Pass
+            };
+        }
+        if !down {
+            if self.repeating.is_some_and(|(key, _)| key == vk) {
+                self.repeating = None;
+            }
+            // A key-up alone does nothing in applications.
+            let hidden = self.hidden.remove(&vk);
+            return if self.fired.remove(&vk) {
+                // Windows needs it only to know that Win or Alt was not pressed alone.
+                if hidden && !win_known && !pressed.alt {
+                    Decision::Swallow
+                } else {
+                    Decision::Deliver
+                }
+            } else {
+                Decision::Pass
+            };
+        }
+        // Auto-repeat: fire once per press, and do not type the character if the modifier
+        // was released first.
+        if let Some((key, last)) = self.repeating {
+            if key == vk && time.wrapping_sub(last) <= REPEAT_WINDOW_MS {
+                self.repeating = Some((vk, time));
+                return if self.is_kept_combo(vk, pressed, win_known) && win_key::may_repeat(vk) {
+                    Decision::Return(WindowsAction::Combo(Combo::new(pressed, vk)))
+                } else {
+                    Decision::Swallow
+                };
+            }
+        }
+        self.repeating = None;
+        self.fired.remove(&vk);
+        self.hidden.remove(&vk);
+        match self.bindings.get(&(pressed, vk)) {
+            Some(action) => {
+                self.repeating = Some((vk, time));
+                self.fired.insert(vk);
+                // Windows can match the combo only if it knows all the modifiers.
+                let deliver = self.registered.contains(&(pressed, vk))
+                    && !self.unseen.contains(&true)
+                    && (win_known || !pressed.win);
+                if deliver {
+                    self.delivered = Some((vk, time));
+                } else {
+                    self.hidden.insert(vk);
+                }
+                Decision::Fire {
+                    action: action.clone(),
+                    deliver,
+                }
+            }
+            None if self.is_kept_combo(vk, pressed, win_known) => {
+                self.repeating = Some((vk, time));
+                self.fired.insert(vk);
+                self.hidden.insert(vk);
+                Decision::Return(WindowsAction::Combo(Combo::new(pressed, vk)))
+            }
+            None => Decision::Pass,
+        }
+    }
+
+    /// `None` if the event must take the normal path.
+    fn on_win(&mut self, vk: u16, down: bool, win_known: bool) -> Option<Decision> {
+        if !down {
+            // Its key-down reached Windows, so its key-up must as well.
+            if !self.win.remove(&vk) {
+                return None;
+            }
+            return Some(if self.win.is_empty() && !self.win_used {
+                Decision::Return(WindowsAction::StartMenu)
+            } else {
+                Decision::Swallow
+            });
+        }
+        if win_known || !self.bindings.keys().any(|(modifiers, _)| modifiers.win) {
+            return None;
+        }
+        if self.win.is_empty() {
+            self.win_used = false;
+        }
+        self.win.insert(vk);
+        self.repeating = None;
+        Some(Decision::Swallow)
+    }
+
+    /// A combo Windows cannot see, as only we know that Win is down.
+    fn is_kept_combo(&self, vk: u16, pressed: Modifiers, win_known: bool) -> bool {
+        pressed.win
+            && !win_known
+            && !self.win.is_empty()
+            && !self.bindings.contains_key(&(pressed, vk))
+    }
+
+    /// The hook may have missed key-ups, so nothing is assumed to be down any more.
+    fn forget_pressed_keys(&mut self) {
+        self.win.clear();
+        self.unseen = Default::default();
+        self.repeating = None;
+    }
+
+    /// `WM_HOTKEY` arrived. Returns true if the hook has not run its action yet.
+    fn on_registered_hotkey(&mut self, vk: u16, time: u32) -> bool {
+        let already_fired = self.delivered.take().is_some_and(|(key, fired_at)| {
+            key == vk && time.wrapping_sub(fired_at) <= REPEAT_WINDOW_MS
+        });
+        if !already_fired {
+            self.repeating = Some((vk, time));
+        }
+        !already_fired
+    }
+
+    fn pressed_modifiers(&mut self, time: u32, is_down: impl Fn(VIRTUAL_KEY) -> bool) -> Modifiers {
+        if time.wrapping_sub(self.last_event) > UNSEEN_MODIFIER_MS {
+            self.unseen = Default::default();
+            self.win.clear();
+        }
+        let mut down = [false; MODIFIER_KEYS.len()];
+        for (i, key) in MODIFIER_KEYS.into_iter().enumerate() {
+            let known = is_down(key);
+            // Once Windows knows about it, Windows is right about its release as well.
+            self.unseen[i] &= !known;
+            down[i] = known || self.unseen[i];
+        }
+        Modifiers::from_parts(
+            down[0] || down[1],
+            down[2] || down[3],
+            down[4] || down[5],
+            down[6] || down[7] || !self.win.is_empty(),
+        )
+    }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct ActiveChord {
-    main_vk: u16,
-    modifiers: Modifiers,
-    win_vk: VIRTUAL_KEY,
+fn is_win(vk: u16) -> bool {
+    vk == VK_LWIN.0 || vk == VK_RWIN.0
 }
 
-/// Unregistered Win combo: we injected Win down and forwarded the main key to the OS.
-#[derive(Debug, Clone, Copy)]
-struct PassthroughChord {
-    win_vk: VIRTUAL_KEY,
-}
-
-#[derive(Debug, Default)]
-struct KeyBufferSnapshot {
-    active_chord: Option<ActiveChord>,
-    passthrough_chord: Option<PassthroughChord>,
-    win_held: Option<VIRTUAL_KEY>,
-    suppressed_key: Option<u16>,
-    swallow_extra_win_up: bool,
+fn key_is_shift(vk: u16) -> bool {
+    vk == VK_LSHIFT.0 || vk == VK_RSHIFT.0
 }
 
 struct HookState {
-    switch: HashMap<BindingKey, u32>,
-    r#move: HashMap<BindingKey, u32>,
-    launch: HashMap<BindingKey, String>,
-    /// Win key-down was swallowed; waiting for combo or release.
-    win_held: Option<VIRTUAL_KEY>,
-    active_chord: Option<ActiveChord>,
-    /// Synthetic Win down was injected for an unregistered combo.
-    passthrough_chord: Option<PassthroughChord>,
-    /// Non-Win hotkey main key whose key-up should be swallowed.
-    suppressed_key: Option<u16>,
-    /// Swallow one extra physical Win up after chord cleanup (user still holding Win).
-    swallow_extra_win_up: bool,
+    keys: Keys,
+    on_action: OnAction,
+    /// To be carried out by [`KeyboardHook::run_windows_actions`].
+    windows_actions: Vec<WindowsAction>,
+    last_call: Option<Instant>,
 }
 
-impl HookState {
-    fn has_deferred_win_key(&self) -> bool {
-        self.win_held.is_some()
-            || self.active_chord.is_some()
-            || self.passthrough_chord.is_some()
-            || self.swallow_extra_win_up
+thread_local! {
+    /// The hook is called on the thread that installed it, so no lock is needed.
+    static STATE: RefCell<Option<HookState>> = const { RefCell::new(None) };
+}
+
+/// The installed hook. Belongs to a thread that runs a message loop.
+pub(super) struct KeyboardHook {
+    handle: Option<HHOOK>,
+}
+
+impl KeyboardHook {
+    pub fn install(on_action: OnAction) -> Self {
+        STATE.with_borrow_mut(|state| {
+            *state = Some(HookState {
+                keys: Keys::default(),
+                on_action,
+                windows_actions: Vec::new(),
+                last_call: None,
+            })
+        });
+        let mut hook = Self { handle: None };
+        hook.refresh();
+        hook
     }
-}
 
-static HOOK_STATE_GLOBAL: OnceLock<Arc<Mutex<HookState>>> = OnceLock::new();
-static HOOK_TX_GLOBAL: OnceLock<Sender<HotkeyEvent>> = OnceLock::new();
-static HOOK_WAKE_GLOBAL: OnceLock<WakeFn> = OnceLock::new();
+    pub fn is_installed(&self) -> bool {
+        self.handle.is_some()
+    }
 
-pub struct HotkeyEngine {
-    state: Arc<Mutex<HookState>>,
-    _thread: JoinHandle<()>,
-    event_rx: Receiver<HotkeyEvent>,
-}
-
-impl HotkeyEngine {
-    pub fn start(
-        switch: Vec<(u32, Hotkey)>,
-        r#move: Vec<(u32, Hotkey)>,
-        launch: Vec<(String, Hotkey)>,
-        wake: impl Fn(HotkeyAction) + Send + Sync + 'static,
-    ) -> Result<Self, HotkeyEngineError> {
-        let (event_tx, event_rx) = crossbeam_channel::unbounded();
-
-        let state = Arc::new(Mutex::new(HookState {
-            switch: bindings_map(switch),
-            r#move: bindings_map(r#move),
-            launch: launch_bindings_map(launch),
-            win_held: None,
-            active_chord: None,
-            passthrough_chord: None,
-            suppressed_key: None,
-            swallow_extra_win_up: false,
-        }));
-
-        HOOK_STATE_GLOBAL.set(Arc::clone(&state)).ok();
-        HOOK_TX_GLOBAL.set(event_tx.clone()).ok();
-        HOOK_WAKE_GLOBAL.set(Arc::new(wake)).ok();
-
-        let handle = thread::spawn(move || {
-            if let Err(e) = run_hook_thread() {
-                error!("keyboard hook thread failed: {e}");
-                let _ = event_tx.send(HotkeyEvent::HookError(e.to_string()));
+    pub fn set_bindings(&self, bindings: HashMap<KeyCombo, HotkeyAction>) {
+        STATE.with_borrow_mut(|state| {
+            if let Some(state) = state {
+                state.keys.bindings = bindings;
             }
         });
+    }
 
-        Ok(Self {
-            state,
-            _thread: handle,
-            event_rx,
+    pub fn set_registered(&self, combos: HashSet<KeyCombo>) {
+        STATE.with_borrow_mut(|state| {
+            if let Some(state) = state {
+                state.keys.registered = combos;
+            }
+        });
+    }
+
+    /// Call for every `WM_HOTKEY`. Returns true if its action must run, i.e. the hook did not
+    /// see the key. It also stops the hook from firing on the auto-repeats of that key.
+    pub fn on_registered_hotkey(&self, vk: u16, time: u32) -> bool {
+        STATE.with_borrow_mut(|state| {
+            state
+                .as_mut()
+                .is_none_or(|state| state.keys.on_registered_hotkey(vk, time))
         })
     }
 
-    pub fn events(&self) -> &Receiver<HotkeyEvent> {
-        &self.event_rx
-    }
-
-    pub fn update_bindings(
-        &self,
-        switch: Vec<(u32, Hotkey)>,
-        r#move: Vec<(u32, Hotkey)>,
-        launch: Vec<(String, Hotkey)>,
-    ) {
-        if let Ok(mut state) = self.state.lock() {
-            state.switch = bindings_map(switch);
-            state.r#move = bindings_map(r#move);
-            state.launch = launch_bindings_map(launch);
-        }
-    }
-
-    pub fn any_keys_down(&self) -> bool {
-        any_keyboard_key_down()
-            || self
-                .state
-                .lock()
-                .is_ok_and(|state| state.has_deferred_win_key())
-    }
-
-    pub fn clear_pressed_key_buffer(&self) {
-        clear_pressed_key_buffer(&self.state);
-    }
-}
-
-fn bindings_map(bindings: Vec<(u32, Hotkey)>) -> HashMap<BindingKey, u32> {
-    bindings
-        .into_iter()
-        .map(|(ws, hk)| (binding_key(&hk), ws))
-        .collect()
-}
-
-fn launch_bindings_map(bindings: Vec<(String, Hotkey)>) -> HashMap<BindingKey, String> {
-    bindings
-        .into_iter()
-        .map(|(exe, hk)| (binding_key(&hk), exe))
-        .collect()
-}
-
-fn binding_key(hk: &Hotkey) -> BindingKey {
-    (hk.modifiers, hk.key.0)
-}
-
-fn run_hook_thread() -> Result<(), HotkeyEngineError> {
-    unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        let state = match HOOK_STATE_GLOBAL.get() {
-            Some(s) => s,
-            None => return CallNextHookEx(None, code, wparam, lparam),
-        };
-
-        if code < 0 || code != HC_ACTION as i32 {
-            return CallNextHookEx(None, code, wparam, lparam);
-        }
-
-        let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
-
-        // Our marked cleanup events must not reach the shell or re-enter state logic.
-        if is_ours(&kb) {
-            return LRESULT(1);
-        }
-
-        // Unmarked injected events (e.g. Win tap for Start menu) pass through as-is.
-        if kb.flags.contains(LLKHF_INJECTED) {
-            return CallNextHookEx(None, code, wparam, lparam);
-        }
-
-        let vk = VIRTUAL_KEY(kb.vkCode as u16);
-        let msg = wparam.0 as u32;
-        let is_key_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-        let is_key_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
-
-        if is_key_up {
-            if handle_key_up(state, vk) {
-                return LRESULT(1);
+    /// Call when keys may have been released without the hook noticing.
+    pub fn forget_pressed_keys() {
+        STATE.with_borrow_mut(|state| {
+            if let Some(state) = state {
+                state.keys.forget_pressed_keys();
             }
-            return CallNextHookEx(None, code, wparam, lparam);
-        }
+        });
+    }
 
-        if is_key_down {
-            if handle_key_down(state, vk) {
-                return LRESULT(1);
+    /// Call after [`WM_WINDOWS_ACTION`]. Not done inside the hook, which must return at once.
+    pub fn run_windows_actions(&self) {
+        let actions = STATE.with_borrow_mut(|state| {
+            state
+                .as_mut()
+                .map(|state| std::mem::take(&mut state.windows_actions))
+                .unwrap_or_default()
+        });
+        for action in actions {
+            match action {
+                WindowsAction::StartMenu => win_key::open_start_menu(),
+                WindowsAction::Combo(combo) if win_key::is_lock(combo) => {
+                    win_key::lock();
+                    Self::forget_pressed_keys();
+                }
+                WindowsAction::Combo(combo) => {
+                    if !win_key::send(combo) {
+                        debug!("synthetic input was dropped");
+                        win_key::run_directly(combo);
+                    }
+                }
             }
-            return CallNextHookEx(None, code, wparam, lparam);
-        }
-
-        CallNextHookEx(None, code, wparam, lparam)
-    }
-
-    let hook =
-        unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), HINSTANCE::default(), 0) }
-            .map_err(|e| HotkeyEngineError::HookInstall(format!("{e}")))?;
-
-    loop {
-        let mut msg = std::mem::MaybeUninit::uninit();
-        let ret = unsafe { GetMessageW(msg.as_mut_ptr(), None, 0, 0) };
-        if ret.0 <= 0 {
-            break;
         }
     }
 
-    unsafe {
-        let _ = UnhookWindowsHookEx(hook);
+    /// Puts the hook in front of the hooks other programs have installed since.
+    pub fn refresh(&mut self) {
+        let busy = STATE.with_borrow(|state| {
+            state
+                .as_ref()
+                .and_then(|state| state.last_call)
+                .is_some_and(|last| last.elapsed() < BUSY)
+        });
+        if busy {
+            return;
+        }
+        // SAFETY: `hook_proc` has the required signature and lives as long as the process.
+        match unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), HINSTANCE::default(), 0) }
+        {
+            // New one first, so there is no gap. No messages are handled in between, so a
+            // key cannot be seen by both.
+            Ok(new) => {
+                if let Some(old) = self.handle.replace(new) {
+                    unhook(old);
+                }
+            }
+            Err(e) => warn!("failed to install the keyboard hook: {e}"),
+        }
     }
-
-    Ok(())
 }
 
-fn handle_key_up(state: &Arc<Mutex<HookState>>, vk: VIRTUAL_KEY) -> bool {
-    let mut st = state.lock().expect("hook state poisoned");
-
-    if is_win_key(vk) {
-        if st.swallow_extra_win_up {
-            st.swallow_extra_win_up = false;
-            return true;
+impl Drop for KeyboardHook {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            unhook(handle);
         }
-
-        if let Some(chord) = st.passthrough_chord.take() {
-            inject_win_up(chord.win_vk);
-            return true;
-        }
-
-        if let Some(chord) = st.active_chord.take() {
-            st.win_held = None;
-            inject_chord_release(chord);
-            if win_still_down() {
-                st.swallow_extra_win_up = true;
-            }
-            return true;
-        }
-
-        if st.win_held.take().is_some() {
-            inject_win_tap(vk);
-            return true;
-        }
-
-        return false;
+        STATE.with_borrow_mut(|state| *state = None);
     }
-
-    if let Some(chord) = st.active_chord {
-        if vk.0 == chord.main_vk {
-            return true;
-        }
-    }
-
-    if st.suppressed_key == Some(vk.0) {
-        st.suppressed_key = None;
-        return true;
-    }
-
-    false
 }
 
-fn handle_key_down(state: &Arc<Mutex<HookState>>, vk: VIRTUAL_KEY) -> bool {
-    if is_win_key(vk) {
-        let mut st = state.lock().expect("hook state poisoned");
-        st.win_held = Some(vk);
-        st.active_chord = None;
-        return true;
-    }
+fn unhook(handle: HHOOK) {
+    // SAFETY: no memory preconditions. Fails if Windows already dropped the hook: fine.
+    let _ = unsafe { UnhookWindowsHookEx(handle) };
+}
 
-    let win_held = {
-        let st = state.lock().expect("hook state poisoned");
-        st.win_held
+unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        // SAFETY: for HC_ACTION, `lparam` points to a KBDLLHOOKSTRUCT valid during the call.
+        let event = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+        match handle_key(wparam.0 as u32, event) {
+            Outcome::NextHook => {}
+            // Without CallNextHookEx, older hooks do not see the key.
+            Outcome::Windows => return LRESULT(0),
+            Outcome::Nobody => return LRESULT(1),
+        }
+    }
+    // SAFETY: forwards the arguments received from Windows.
+    unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+/// Who gets the event after us.
+enum Outcome {
+    NextHook,
+    Windows,
+    Nobody,
+}
+
+fn handle_key(message: u32, event: &KBDLLHOOKSTRUCT) -> Outcome {
+    let down = match message {
+        WM_KEYDOWN | WM_SYSKEYDOWN => true,
+        WM_KEYUP | WM_SYSKEYUP => false,
+        _ => return Outcome::NextHook,
     };
+    let vk = event.vkCode as u16;
+    if event.dwExtraInfo == OWN_INPUT {
+        return Outcome::NextHook;
+    }
+    if vk == MASK_KEY.0 {
+        return Outcome::NextHook;
+    }
 
-    let modifiers = current_modifiers(win_held.is_some());
-    let key = binding_key(&Hotkey {
-        modifiers,
-        key: vk,
-        display: String::new(),
+    // The borrow ends here: `SendInput` below calls this hook again.
+    let decision = STATE.with(|state| {
+        let mut state = state.try_borrow_mut().ok()?;
+        let state = state.as_mut()?;
+        state.last_call = Some(Instant::now());
+        let mut decision = state.keys.on_key(vk, down, event.time, is_down);
+        if let Decision::Return(WindowsAction::Combo(combo)) = &mut decision {
+            combo.scan_code = event.scanCode as u16;
+            combo.extended = event.flags.contains(LLKHF_EXTENDED);
+        }
+        // Keys typed without Win are private, unless they belong to one of our combos.
+        if decision != Decision::Pass || is_win(vk) || is_down(VK_LWIN) || is_down(VK_RWIN) {
+            debug!(
+                "key {vk:#04x} {} -> {decision:?}",
+                if down { "down" } else { "up" }
+            );
+        }
+        if let Decision::Return(action) = decision {
+            state.windows_actions.push(action);
+        }
+        Some((decision, Rc::clone(&state.on_action)))
     });
-
-    let mut st = state.lock().expect("hook state poisoned");
-
-    let matched = st
-        .switch
-        .get(&key)
-        .copied()
-        .map(HotkeyAction::SwitchWorkspace)
-        .or_else(|| {
-            st.r#move
-                .get(&key)
-                .copied()
-                .map(HotkeyAction::MoveWindowToWorkspace)
-        })
-        .or_else(|| {
-            st.launch
-                .get(&key)
-                .cloned()
-                .map(HotkeyAction::LaunchExecutable)
-        });
-
-    let Some(action) = matched else {
-        if let Some(win_vk) = win_held {
-            st.passthrough_chord = Some(PassthroughChord { win_vk });
-            st.win_held = None;
-            inject_win_down(win_vk);
+    let Some((decision, on_action)) = decision else {
+        return Outcome::NextHook;
+    };
+    match decision {
+        Decision::Pass => Outcome::NextHook,
+        Decision::Deliver => Outcome::Windows,
+        Decision::Swallow => Outcome::Nobody,
+        Decision::Return(_) => {
+            // SAFETY: posting to the current thread has no memory preconditions.
+            if let Err(e) = unsafe {
+                PostThreadMessageW(
+                    GetCurrentThreadId(),
+                    WM_WINDOWS_ACTION,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+            } {
+                warn!("failed to hand a Win combo to Windows: {e}");
+            }
+            Outcome::Nobody
         }
-        return false;
-    };
-
-    if let Some(win_vk) = win_held {
-        st.active_chord = Some(ActiveChord {
-            main_vk: vk.0,
-            modifiers,
-            win_vk,
-        });
-    } else {
-        st.suppressed_key = Some(vk.0);
-    }
-
-    if let Some(wake) = HOOK_WAKE_GLOBAL.get() {
-        wake(action);
-    }
-    true
-}
-
-/// Synthetic Win tap to open Start menu after we swallowed the physical Win down.
-fn inject_win_tap(vk: VIRTUAL_KEY) {
-    inject_win_down(vk);
-    inject_win_up(vk);
-}
-
-fn inject_win_down(vk: VIRTUAL_KEY) {
-    let down = key_event(vk, false, false);
-    unsafe {
-        SendInput(&[down], size_of::<INPUT>() as i32);
+        Decision::PassAfterMask => {
+            tap_mask_key();
+            Outcome::NextHook
+        }
+        Decision::Fire { action, deliver } => {
+            on_action(action);
+            if deliver {
+                Outcome::Windows
+            } else {
+                Outcome::Nobody
+            }
+        }
     }
 }
 
-fn inject_win_up(vk: VIRTUAL_KEY) {
-    let up = key_event(vk, true, false);
-    unsafe {
-        SendInput(&[up], size_of::<INPUT>() as i32);
-    }
-}
-
-fn inject_chord_release(chord: ActiveChord) {
-    let mut inputs = Vec::with_capacity(5);
-    push_chord_release(&mut inputs, chord);
-
-    unsafe {
-        SendInput(&inputs, size_of::<INPUT>() as i32);
-    }
-}
-
-fn push_chord_release(inputs: &mut Vec<INPUT>, chord: ActiveChord) {
-    inputs.push(key_event(VIRTUAL_KEY(chord.main_vk), true, true));
-
-    if chord.modifiers.shift {
-        inputs.push(key_event(VK_SHIFT, true, true));
-    }
-    if chord.modifiers.ctrl {
-        inputs.push(key_event(VK_CONTROL, true, true));
-    }
-    if chord.modifiers.alt {
-        inputs.push(key_event(VK_MENU, true, true));
-    }
-    inputs.push(key_event(chord.win_vk, true, true));
-}
-
-fn clear_pressed_key_buffer(state: &Arc<Mutex<HookState>>) {
-    let snapshot = {
-        let mut st = state.lock().expect("hook state poisoned");
-        let snapshot = KeyBufferSnapshot {
-            active_chord: st.active_chord.take(),
-            passthrough_chord: st.passthrough_chord.take(),
-            win_held: st.win_held.take(),
-            suppressed_key: st.suppressed_key.take(),
-            swallow_extra_win_up: st.swallow_extra_win_up,
-        };
-        st.swallow_extra_win_up = false;
-        snapshot
-    };
-
-    if snapshot.active_chord.is_none()
-        && snapshot.passthrough_chord.is_none()
-        && snapshot.win_held.is_none()
-        && snapshot.suppressed_key.is_none()
-        && !snapshot.swallow_extra_win_up
-    {
-        return;
-    }
-
-    debug!("clearing stale hotkey key buffer");
-
-    let mut inputs = Vec::with_capacity(20);
-
-    if let Some(chord) = snapshot.active_chord {
-        push_chord_release(&mut inputs, chord);
-    }
-    if let Some(chord) = snapshot.passthrough_chord {
-        inputs.push(key_event(chord.win_vk, true, false));
-    }
-    if let Some(win_vk) = snapshot.win_held {
-        inputs.push(key_event(win_vk, true, true));
-    }
-    if let Some(vk) = snapshot.suppressed_key {
-        inputs.push(key_event(VIRTUAL_KEY(vk), true, true));
-    }
-
-    push_modifier_releases(&mut inputs);
-
-    unsafe {
-        SendInput(&inputs, size_of::<INPUT>() as i32);
-    }
-}
-
-fn push_modifier_releases(inputs: &mut Vec<INPUT>) {
-    for vk in [
-        VK_LWIN,
-        VK_RWIN,
-        VK_SHIFT,
-        VK_LSHIFT,
-        VK_RSHIFT,
-        VK_CONTROL,
-        VK_LCONTROL,
-        VK_RCONTROL,
-        VK_MENU,
-        VK_LMENU,
-        VK_RMENU,
-    ] {
-        inputs.push(key_event(vk, true, true));
-    }
-}
-
-fn key_event(vk: VIRTUAL_KEY, key_up: bool, marked: bool) -> INPUT {
-    let scan = unsafe { MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) as u16 };
-    let mut flags = if key_up {
-        KEYEVENTF_KEYUP
-    } else {
-        Default::default()
-    };
-    if is_win_key(vk) {
-        flags |= KEYEVENTF_EXTENDEDKEY;
-    }
-
-    INPUT {
+fn tap_mask_key() {
+    let event = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
-                wVk: vk,
-                wScan: scan,
+                wVk: MASK_KEY,
                 dwFlags: flags,
-                time: 0,
-                dwExtraInfo: if marked { INJECTED_MARKER } else { 0 },
+                ..Default::default()
             },
         },
+    };
+    let inputs = [event(Default::default()), event(KEYEVENTF_KEYUP)];
+    // SAFETY: `inputs` is a valid slice of initialized values.
+    let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+    if sent as usize != inputs.len() {
+        warn!("failed to send the mask key");
     }
 }
 
-fn is_ours(kb: &KBDLLHOOKSTRUCT) -> bool {
-    kb.dwExtraInfo == INJECTED_MARKER
-}
-
-fn is_win_key(vk: VIRTUAL_KEY) -> bool {
-    vk == VK_LWIN || vk == VK_RWIN
-}
-
-fn win_still_down() -> bool {
-    is_down(VK_LWIN.0 as i32) || is_down(VK_RWIN.0 as i32)
-}
-
-fn current_modifiers(win_held: bool) -> Modifiers {
-    Modifiers::from_parts(
-        is_down(VK_CONTROL_I32),
-        is_down(VK_MENU.0 as i32),
-        is_down(VK_SHIFT_I32),
-        win_held || is_down(VK_LWIN.0 as i32) || is_down(VK_RWIN.0 as i32),
-    )
-}
-
-fn is_down(vk: i32) -> bool {
-    unsafe { (GetAsyncKeyState(vk) as u16) & 0x8000 != 0 }
-}
-
-fn any_keyboard_key_down() -> bool {
-    (FIRST_KEYBOARD_VK..=LAST_KEYBOARD_VK).any(is_down)
+fn is_down(key: VIRTUAL_KEY) -> bool {
+    // SAFETY: no preconditions. The high bit (sign) means pressed.
+    unsafe { GetAsyncKeyState(key.0.into()) < 0 }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT;
 
-    #[test]
-    fn win_held_counts_as_win_modifier() {
-        let m = current_modifiers(true);
-        assert!(m.win);
+    const WIN: Modifiers = Modifiers {
+        win: true,
+        ..Modifiers::NONE
+    };
+    const KEY_1: u16 = b'1' as u16;
+    const KEY_2: u16 = b'2' as u16;
+    const KEY_E: u16 = b'E' as u16;
+
+    fn keys() -> Keys {
+        Keys {
+            bindings: HashMap::from([
+                ((WIN, KEY_1), HotkeyAction::SwitchWorkspace(1)),
+                ((WIN, KEY_2), HotkeyAction::SwitchWorkspace(2)),
+            ]),
+            ..Default::default()
+        }
+    }
+
+    fn fire(workspace: u32) -> Decision {
+        Decision::Fire {
+            action: HotkeyAction::SwitchWorkspace(workspace),
+            deliver: false,
+        }
+    }
+
+    fn win(key: VIRTUAL_KEY) -> bool {
+        key == VK_LWIN
+    }
+
+    fn none(_: VIRTUAL_KEY) -> bool {
+        false
     }
 
     #[test]
-    fn deferred_win_key_counts_as_key_down() {
-        let state = HookState {
-            switch: HashMap::new(),
-            r#move: HashMap::new(),
-            launch: HashMap::new(),
-            win_held: Some(VK_LWIN),
-            active_chord: None,
-            passthrough_chord: None,
-            suppressed_key: None,
-            swallow_extra_win_up: false,
-        };
+    fn modifiers_other_than_win_are_never_swallowed() {
+        let mut keys = keys();
+        for key in MODIFIER_KEYS.into_iter().filter(|key| !is_win(key.0)) {
+            assert_eq!(keys.on_key(key.0, true, 0, none), Decision::Pass);
+            assert_eq!(keys.on_key(key.0, false, 1, none), Decision::Pass);
+        }
+    }
 
-        assert!(state.has_deferred_win_key());
+    #[test]
+    fn several_combos_in_one_win_press() {
+        let mut keys = keys();
+        assert_eq!(keys.on_key(KEY_1, true, 0, win), fire(1));
+        assert_eq!(keys.on_key(KEY_1, false, 1, win), Decision::Deliver);
+        assert_eq!(keys.on_key(KEY_E, true, 2, win), Decision::Pass);
+        assert_eq!(keys.on_key(KEY_E, false, 3, win), Decision::Pass);
+        assert_eq!(keys.on_key(KEY_2, true, 4, win), fire(2));
+    }
+
+    #[test]
+    fn main_key_alone_and_other_modifiers_pass() {
+        let mut keys = keys();
+        assert_eq!(keys.on_key(KEY_1, true, 0, none), Decision::Pass);
+        assert_eq!(keys.on_key(KEY_1, false, 1, none), Decision::Pass);
+        let win_shift = |key| key == VK_LWIN || key == VK_RSHIFT;
+        assert_eq!(keys.on_key(KEY_1, true, 2, win_shift), Decision::Pass);
+    }
+
+    #[test]
+    fn held_key_fires_once_and_is_not_typed_after_win_is_released() {
+        let mut keys = keys();
+        assert_eq!(keys.on_key(KEY_1, true, 0, win), fire(1));
+        assert_eq!(keys.on_key(KEY_1, true, 1_000, win), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_1, true, 1_030, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_1, false, 1_060, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_1, true, 1_100, none), Decision::Pass);
+    }
+
+    #[test]
+    fn missed_key_up_recovers() {
+        let mut keys = keys();
+        assert_eq!(keys.on_key(KEY_1, true, 0, win), fire(1));
+        assert_eq!(keys.on_key(KEY_1, true, 5_000, win), fire(1));
+        assert_eq!(keys.on_key(KEY_1, true, 10_000, none), Decision::Pass);
+    }
+
+    #[test]
+    fn quick_second_press_fires_when_the_key_up_was_missed() {
+        // Win+1 focuses an elevated window, which hides the key-up. Win+2 is handled there
+        // by `RegisterHotKey` and leads back to a normal window.
+        let mut keys = keys();
+        assert_eq!(keys.on_key(KEY_1, true, 0, win), fire(1));
+        assert!(keys.on_registered_hotkey(KEY_2, 300));
+        assert_eq!(keys.on_key(KEY_2, true, 600, win), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_2, false, 610, win), Decision::Pass);
+        assert_eq!(keys.on_key(KEY_1, true, 700, win), fire(1));
+        assert_eq!(keys.on_key(KEY_1, false, 710, win), Decision::Deliver);
+    }
+
+    #[test]
+    fn registered_combo_is_delivered_and_runs_once() {
+        let mut keys = keys();
+        keys.registered.insert((WIN, KEY_1));
+        let fired = Decision::Fire {
+            action: HotkeyAction::SwitchWorkspace(1),
+            deliver: true,
+        };
+        assert_eq!(keys.on_key(KEY_1, true, 0, win), fired);
+        assert!(!keys.on_registered_hotkey(KEY_1, 1));
+        assert_eq!(keys.on_key(KEY_1, true, 300, win), Decision::Swallow);
+        // Released in the "wrong" order: Windows already knows the combo.
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 310, win), Decision::Pass);
+        assert_eq!(keys.on_key(KEY_1, false, 320, none), Decision::Deliver);
+        // The hook misses the next press.
+        assert!(keys.on_registered_hotkey(KEY_1, 400));
+    }
+
+    #[test]
+    fn registered_combo_is_swallowed_if_windows_does_not_know_the_modifier() {
+        let mut keys = keys();
+        keys.registered.insert((WIN, KEY_1));
+        keys.on_key(VK_LWIN.0, true, 0, none);
+        assert_eq!(keys.on_key(KEY_1, true, 10, none), fire(1));
+    }
+
+    #[test]
+    fn mask_is_needed_only_when_win_is_released_first() {
+        let mut keys = keys();
+        assert_eq!(keys.on_key(KEY_1, true, 0, win), fire(1));
+        assert_eq!(keys.on_key(KEY_1, false, 10, win), Decision::Deliver);
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 20, win), Decision::Pass);
+
+        assert_eq!(keys.on_key(KEY_1, true, 100, win), fire(1));
+        assert_eq!(
+            keys.on_key(VK_LWIN.0, false, 110, win),
+            Decision::PassAfterMask
+        );
+        assert_eq!(keys.on_key(KEY_1, false, 120, none), Decision::Deliver);
+
+        // Win alone after a missed key-up still opens the Start menu.
+        assert_eq!(keys.on_key(KEY_1, true, 200, win), fire(1));
+        assert_eq!(keys.on_key(VK_LWIN.0, true, 300, win), Decision::Pass);
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 310, win), Decision::Pass);
+    }
+
+    #[test]
+    fn overlapping_keys_deliver_both_key_ups() {
+        let mut keys = keys();
+        assert_eq!(keys.on_key(KEY_1, true, 0, win), fire(1));
+        assert_eq!(keys.on_key(KEY_2, true, 10, win), fire(2));
+        assert_eq!(keys.on_key(KEY_1, false, 20, win), Decision::Deliver);
+        assert_eq!(keys.on_key(KEY_2, true, 300, win), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_2, false, 310, win), Decision::Deliver);
+    }
+
+    fn returned(vk: u16, modifiers: Modifiers) -> Decision {
+        Decision::Return(WindowsAction::Combo(Combo::new(modifiers, vk)))
+    }
+
+    #[test]
+    fn win_is_kept_and_our_combos_leave_no_trace_in_any_release_order() {
+        let mut keys = keys();
+        assert_eq!(keys.on_key(VK_LWIN.0, true, 0, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_1, true, 10, none), fire(1));
+        assert_eq!(keys.on_key(KEY_1, false, 20, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_2, true, 30, none), fire(2));
+        // Win first, then the digit.
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 40, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_2, true, 50, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_2, false, 60, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_2, true, 70, none), Decision::Pass);
+    }
+
+    #[test]
+    fn win_alone_opens_the_start_menu_once() {
+        let mut keys = keys();
+        for time in [0, 500, 530] {
+            assert_eq!(keys.on_key(VK_LWIN.0, true, time, none), Decision::Swallow);
+        }
+        assert_eq!(
+            keys.on_key(VK_LWIN.0, false, 600, none),
+            Decision::Return(WindowsAction::StartMenu)
+        );
+    }
+
+    #[test]
+    fn other_win_combos_are_returned_and_win_can_go_on() {
+        let mut keys = keys();
+        keys.on_key(VK_LWIN.0, true, 0, none);
+        assert_eq!(keys.on_key(KEY_E, true, 10, none), returned(KEY_E, WIN));
+        assert_eq!(keys.on_key(KEY_E, true, 500, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_E, false, 510, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_1, true, 520, none), fire(1));
+        assert_eq!(keys.on_key(KEY_1, false, 530, none), Decision::Swallow);
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 540, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_E, true, 550, none), Decision::Pass);
+
+        // Shift is not kept, and holding an arrow repeats.
+        let shift = |key| key == VK_LSHIFT;
+        let win_shift = Modifiers { shift: true, ..WIN };
+        let left = VK_LEFT.0;
+        keys.on_key(VK_LWIN.0, true, 600, none);
+        assert_eq!(keys.on_key(VK_LSHIFT.0, true, 610, none), Decision::Pass);
+        assert_eq!(
+            keys.on_key(left, true, 620, shift),
+            returned(left, win_shift)
+        );
+        assert_eq!(
+            keys.on_key(left, true, 900, shift),
+            returned(left, win_shift)
+        );
+    }
+
+    #[test]
+    fn win_is_untouched_when_no_hotkey_uses_it() {
+        let mut keys = Keys::default();
+        assert_eq!(keys.on_key(VK_LWIN.0, true, 0, none), Decision::Pass);
+        assert_eq!(keys.on_key(KEY_E, true, 10, win), Decision::Pass);
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 20, win), Decision::Pass);
+    }
+
+    #[test]
+    fn win_known_to_windows_is_also_released_there() {
+        // Pressed while an elevated window had the focus: the hook sees only the repeats.
+        let mut keys = keys();
+        assert_eq!(keys.on_key(VK_LWIN.0, true, 0, win), Decision::Pass);
+        assert_eq!(keys.on_key(KEY_E, true, 10, win), Decision::Pass);
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 20, win), Decision::Pass);
+    }
+
+    #[test]
+    fn missed_win_up_is_forgotten() {
+        let mut keys = keys();
+        keys.on_key(VK_LWIN.0, true, 0, none);
+        keys.forget_pressed_keys();
+        assert_eq!(keys.on_key(KEY_1, true, 10, none), Decision::Pass);
+
+        keys.on_key(VK_LWIN.0, true, 100, none);
+        assert_eq!(keys.on_key(KEY_1, true, 20_000, none), Decision::Pass);
+    }
+
+    #[test]
+    fn win_kept_by_another_hook_still_counts() {
+        let mut keys = keys();
+        keys.on_key(VK_LWIN.0, true, 0, none);
+        assert_eq!(keys.on_key(KEY_1, true, 10, none), fire(1));
+        keys.on_key(KEY_1, false, 20, none);
+        keys.on_key(VK_LWIN.0, false, 30, none);
+        assert_eq!(keys.on_key(KEY_1, true, 40, none), Decision::Pass);
     }
 }

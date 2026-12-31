@@ -9,6 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const CONFIG_FILE: &str = "config.json";
+/// Written by the main process and shown by the settings process.
+const UNAVAILABLE_HOTKEYS_FILE: &str = "unavailable_hotkeys.json";
 
 pub fn config_dir() -> PathBuf {
     std::env::var_os("USERPROFILE")
@@ -53,6 +55,20 @@ pub fn save(config: &Config) -> Result<(), ConfigError> {
         source: e,
     })?;
     Ok(())
+}
+
+pub fn save_unavailable_hotkeys(hotkeys: &[String]) -> Result<(), ConfigError> {
+    let path = config_dir().join(UNAVAILABLE_HOTKEYS_FILE);
+    let data = serde_json::to_string(hotkeys)?;
+    fs::write(&path, data).map_err(|source| ConfigError::Io { path, source })
+}
+
+/// Hotkeys that are configured but owned by another program.
+pub fn load_unavailable_hotkeys() -> Vec<String> {
+    fs::read_to_string(config_dir().join(UNAVAILABLE_HOTKEYS_FILE))
+        .ok()
+        .and_then(|data| serde_json::from_str(&data).ok())
+        .unwrap_or_default()
 }
 
 pub fn load_from_path(path: &Path) -> Result<Config, ConfigError> {

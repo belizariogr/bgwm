@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use tray_icon::menu::MenuEvent;
 use tray_icon::TrayIconEvent;
 use winit::application::ApplicationHandler;
@@ -11,7 +11,7 @@ use winit::window::WindowId;
 use winvd::DesktopEvent;
 
 use crate::config::{self, matches_executable, Config};
-use crate::hotkeys::{HotkeyAction, HotkeyEngine, HotkeyEvent};
+use crate::hotkeys::{HotkeyAction, HotkeyBindings, HotkeyEngine, HotkeyEvent};
 use crate::process_job::ChildProcessJob;
 use crate::settings;
 use crate::tray::{
@@ -21,7 +21,8 @@ use crate::tray::{
 use crate::virtual_desktop::{self, WORKSPACE_INDEX_BASE};
 use crate::window_tracking::{
     enumerate_main_windows, existing_main_window_pids, find_main_window_for_executable,
-    is_window_valid, process_has_main_window, process_id_for_hwnd, AppWindowEvent, WindowWatcher,
+    is_process_elevated, is_window_valid, process_has_main_window, process_id_for_hwnd,
+    AppWindowEvent, WindowWatcher,
 };
 
 const ROUTE_RETRY_DELAYS: [Duration; 3] = [
@@ -29,7 +30,9 @@ const ROUTE_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_millis(50),
     Duration::from_millis(100),
 ];
-const KEY_BUFFER_CLEANUP_DELAY: Duration = Duration::from_millis(250);
+const TRAY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// How long a switch is protected from being undone by Windows (see `keep_last_switch`).
+const SWITCH_GUARD: Duration = Duration::from_millis(400);
 const BACKGROUND_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 #[derive(Debug)]
@@ -42,6 +45,13 @@ struct PendingAppRoute {
     due: Instant,
     /// When true, switch to the target workspace after a successful move.
     switch_on_success: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct HotkeySwitch {
+    from: u32,
+    to: u32,
+    at: Instant,
 }
 
 #[derive(Debug)]
@@ -62,6 +72,7 @@ enum PendingTrayAction {
 
 pub struct BgwmApp {
     config: Arc<Mutex<Config>>,
+    hand_over_to_admin: bool,
     proxy: Option<EventLoopProxy<UserEvent>>,
     last_config_mtime: Option<SystemTime>,
     tray: Option<TrayController>,
@@ -81,14 +92,17 @@ pub struct BgwmApp {
     settings_child: Option<std::process::Child>,
     pending_tray_action: Option<PendingTrayAction>,
     pending_tray_menu_rebuild: bool,
-    key_buffer_cleanup_due: Option<Instant>,
     last_light_theme: Option<bool>,
+    /// Set when the last icon update failed because the shell was not ready.
+    tray_retry_at: Option<Instant>,
+    last_switch: Option<HotkeySwitch>,
 }
 
 impl BgwmApp {
     pub fn new(config: Config) -> Self {
         Self {
             config: Arc::new(Mutex::new(config)),
+            hand_over_to_admin: false,
             proxy: None,
             last_config_mtime: None,
             tray: None,
@@ -105,8 +119,9 @@ impl BgwmApp {
             settings_child: None,
             pending_tray_action: None,
             pending_tray_menu_rebuild: false,
-            key_buffer_cleanup_due: None,
             last_light_theme: None,
+            tray_retry_at: None,
+            last_switch: None,
         }
     }
 
@@ -118,13 +133,29 @@ impl BgwmApp {
             .and_then(crate::font_icons::resolve)
     }
 
-    fn refresh_tray_icon(&self) {
-        if let Some(tray) = &self.tray {
-            let icon = self.icon_for_workspace(self.current_workspace);
-            if let Err(e) = tray.set_workspace(self.current_workspace, self.workspace_count, icon) {
-                warn!("failed to update tray icon: {e}");
+    /// Shows the current workspace in the tray. While the shell is starting this fails,
+    /// so it is retried from the background poll.
+    fn refresh_tray_icon(&mut self) {
+        let icon = self.icon_for_workspace(self.current_workspace);
+        let result = match &self.tray {
+            Some(tray) => tray
+                .set_workspace(self.current_workspace, self.workspace_count, icon)
+                .map_err(|e| e.to_string()),
+            None => TrayController::new(self.workspace_count, self.current_workspace, icon)
+                .map(|tray| self.tray = Some(tray))
+                .map_err(|e| e.to_string()),
+        };
+
+        self.tray_retry_at = match result {
+            Ok(()) => None,
+            Err(e) => {
+                // Report only the first failure of a series.
+                if self.tray_retry_at.is_none() {
+                    warn!("tray icon update failed, will retry: {e}");
+                }
+                Some(Instant::now() + TRAY_RETRY_INTERVAL)
             }
-        }
+        };
     }
 
     pub fn prepare(&mut self, proxy: EventLoopProxy<UserEvent>) {
@@ -137,11 +168,7 @@ impl BgwmApp {
             virtual_desktop::current_workspace_index().unwrap_or(WORKSPACE_INDEX_BASE);
 
         self.last_light_theme = Some(crate::tray::uses_light_theme());
-        let current_icon = self.icon_for_workspace(self.current_workspace);
-        match TrayController::new(self.workspace_count, self.current_workspace, current_icon) {
-            Ok(tray) => self.tray = Some(tray),
-            Err(e) => error!("failed to create tray icon: {e}"),
-        }
+        self.refresh_tray_icon();
 
         self.start_hotkeys();
         self.start_desktop_listener();
@@ -161,17 +188,31 @@ impl BgwmApp {
         }
     }
 
-    fn start_hotkeys(&mut self) {
+    fn hotkey_bindings(&self) -> HotkeyBindings {
         let config = self.config.lock().expect("config poisoned").clone();
         let switch = config.switch_bindings().unwrap_or_default();
-        let move_bindings = config.move_bindings().unwrap_or_default();
-        let launch_bindings = config.launch_bindings().unwrap_or_default();
+        let move_window = config.move_bindings().unwrap_or_default();
+        let launch = config.launch_bindings().unwrap_or_default();
+
+        let switch = switch
+            .into_iter()
+            .map(|(ws, hotkey)| (hotkey, HotkeyAction::SwitchWorkspace(ws)));
+        let move_window = move_window
+            .into_iter()
+            .map(|(ws, hotkey)| (hotkey, HotkeyAction::MoveWindowToWorkspace(ws)));
+        let launch = launch
+            .into_iter()
+            .map(|(exe, hotkey)| (hotkey, HotkeyAction::LaunchExecutable(exe)));
+        switch.chain(move_window).chain(launch).collect()
+    }
+
+    fn start_hotkeys(&mut self) {
         let Some(proxy) = self.proxy.clone() else {
             error!("event loop proxy not set before hotkey init");
             return;
         };
 
-        match HotkeyEngine::start(switch, move_bindings, launch_bindings, move |action| {
+        match HotkeyEngine::start(self.hotkey_bindings(), move |action| {
             let _ = proxy.send_event(UserEvent::Hotkey(action));
         }) {
             Ok(engine) => self.hotkeys = Some(engine),
@@ -180,14 +221,67 @@ impl BgwmApp {
     }
 
     fn reload_hotkeys(&mut self) {
-        let config = self.config.lock().expect("config poisoned").clone();
-        if let Some(engine) = &self.hotkeys {
-            let switch = config.switch_bindings().unwrap_or_default();
-            let move_bindings = config.move_bindings().unwrap_or_default();
-            let launch_bindings = config.launch_bindings().unwrap_or_default();
-            engine.update_bindings(switch, move_bindings, launch_bindings);
-        } else {
-            self.start_hotkeys();
+        match &self.hotkeys {
+            Some(engine) => engine.update(self.hotkey_bindings()),
+            None => self.start_hotkeys(),
+        }
+    }
+
+    fn handle_hotkey_event(&mut self, event: HotkeyEvent) {
+        match event {
+            HotkeyEvent::Unavailable(hotkeys) => {
+                if let Err(e) = config::save_unavailable_hotkeys(&hotkeys) {
+                    warn!("failed to report unavailable hotkeys: {e}");
+                }
+            }
+        }
+    }
+
+    /// Asks Windows instead of using `current_workspace`, which lags behind while
+    /// notifications are in flight or the shell is restarting.
+    fn is_on_workspace(&self, workspace: u32) -> bool {
+        virtual_desktop::current_workspace_index().is_ok_and(|current| current == workspace)
+    }
+
+    fn go_to_workspace(&mut self, workspace: u32) {
+        let from = virtual_desktop::current_workspace_index().unwrap_or(self.current_workspace);
+        if from == workspace {
+            // Already here, maybe only because Windows undid the last switch. The newest
+            // request wins, so that switch must not be repeated.
+            if let Some(last) = self
+                .last_switch
+                .as_mut()
+                .filter(|last| last.to != workspace)
+            {
+                last.from = last.to;
+                last.to = workspace;
+                last.at = Instant::now();
+            }
+            return;
+        }
+        match virtual_desktop::switch_to_workspace(workspace) {
+            Ok(()) => {
+                self.last_switch = Some(HotkeySwitch {
+                    from,
+                    to: workspace,
+                    at: Instant::now(),
+                });
+            }
+            Err(e) => warn!("failed to switch to workspace {workspace}: {e}"),
+        }
+    }
+
+    /// When two switches come quickly, Windows may still be activating a window of the first
+    /// workspace, which pulls the user back to it. Repeats the switch in that case.
+    fn keep_last_switch(&self) {
+        let Some(switch) = self.last_switch else {
+            return;
+        };
+        if switch.at.elapsed() < SWITCH_GUARD && self.is_on_workspace(switch.from) {
+            debug!("Windows went back to workspace {}", switch.from);
+            if let Err(e) = virtual_desktop::switch_to_workspace(switch.to) {
+                warn!("failed to switch to workspace {}: {e}", switch.to);
+            }
         }
     }
 
@@ -214,25 +308,11 @@ impl BgwmApp {
     fn handle_hotkey(&mut self, action: HotkeyAction) {
         match action {
             HotkeyAction::SwitchWorkspace(ws) => {
-                if self.current_workspace == ws {
-                    return;
-                }
-                match virtual_desktop::switch_to_workspace(ws) {
-                    Ok(()) => self.schedule_key_buffer_cleanup(),
-                    Err(e) => warn!("switch workspace failed: {e}"),
-                }
+                self.go_to_workspace(ws);
             }
             HotkeyAction::MoveWindowToWorkspace(ws) => {
                 match virtual_desktop::move_focused_window_to_workspace(ws) {
-                    Ok(hwnd) => {
-                        if self.current_workspace != ws {
-                            if let Err(e) = virtual_desktop::switch_to_workspace_focusing(ws, hwnd)
-                            {
-                                warn!("switch after move failed: {e}");
-                            }
-                        }
-                        self.schedule_key_buffer_cleanup();
-                    }
+                    Ok(_) => self.go_to_workspace(ws),
                     Err(e) => warn!("move window failed: {e}"),
                 }
             }
@@ -260,16 +340,11 @@ impl BgwmApp {
             if let Some(workspace) = workspace {
                 match virtual_desktop::move_window_to_workspace(hwnd, workspace) {
                     Ok(()) => {
-                        if self.current_workspace != workspace {
-                            if let Err(e) =
-                                virtual_desktop::switch_to_workspace_focusing(workspace, hwnd)
-                            {
-                                warn!("failed to switch workspace for launch hotkey: {e}");
-                            }
+                        if !self.is_on_workspace(workspace) {
+                            self.go_to_workspace(workspace);
                         } else if let Err(e) = virtual_desktop::focus_window(hwnd) {
                             warn!("failed to focus launched app window: {e}");
                         }
-                        self.schedule_key_buffer_cleanup();
                     }
                     Err(e) => warn!("failed to move launched app to workspace {workspace}: {e}"),
                 }
@@ -280,19 +355,10 @@ impl BgwmApp {
         }
 
         if let Some(workspace) = workspace {
-            if self.current_workspace != workspace {
-                match virtual_desktop::switch_to_workspace(workspace) {
-                    Ok(()) => self.schedule_key_buffer_cleanup(),
-                    Err(e) => {
-                        warn!(
-                            "failed to switch to workspace {workspace} before launching {executable}: {e}"
-                        );
-                    }
-                }
-            }
+            self.go_to_workspace(workspace);
         }
 
-        match std::process::Command::new(executable).spawn() {
+        match launch(executable) {
             Ok(_) => info!("launched {executable}"),
             Err(e) => warn!("failed to launch {executable}: {e}"),
         }
@@ -412,10 +478,14 @@ impl BgwmApp {
 
     fn handle_desktop_event(&mut self, event: DesktopEvent) {
         if matches!(event, DesktopEvent::DesktopChanged { .. }) {
+            self.keep_last_switch();
             virtual_desktop::on_desktop_changed();
         }
 
-        let count_changed = virtual_desktop::desktop_count_may_have_changed(&event);
+        // Right after sign-in Windows does not know the number of workspaces yet.
+        let index = virtual_desktop::workspace_index_from_event(&event);
+        let count_changed = virtual_desktop::desktop_count_may_have_changed(&event)
+            || index.is_some_and(|index| index > self.workspace_count);
         if count_changed {
             if let Ok(count) = virtual_desktop::workspace_count() {
                 self.workspace_count = count;
@@ -423,7 +493,7 @@ impl BgwmApp {
             self.schedule_tray_menu_rebuild();
         }
 
-        if let Some(ws) = virtual_desktop::workspace_index_from_event(&event) {
+        if let Some(ws) = index {
             self.current_workspace = ws.min(self.workspace_count).max(WORKSPACE_INDEX_BASE);
 
             if !count_changed {
@@ -497,7 +567,6 @@ impl BgwmApp {
     fn poll_pending_app_routes(&mut self) {
         let now = Instant::now();
         let mut completed = Vec::new();
-        let mut schedule_key_buffer_cleanup = false;
 
         for (index, route) in self.pending_app_routes.iter_mut().enumerate() {
             if route.due > now {
@@ -530,7 +599,6 @@ impl BgwmApp {
                     self.routed_processes.insert(route.pid);
                     self.routed_main_hwnd.insert(route.pid, route.hwnd);
                     completed.push(index);
-                    schedule_key_buffer_cleanup = true;
                 }
                 Err(e) if virtual_desktop::is_window_not_found(&e) => {
                     if route.attempt + 1 < ROUTE_RETRY_DELAYS.len() {
@@ -558,10 +626,6 @@ impl BgwmApp {
 
         for index in completed.into_iter().rev() {
             self.pending_app_routes.swap_remove(index);
-        }
-
-        if schedule_key_buffer_cleanup {
-            self.schedule_key_buffer_cleanup();
         }
     }
 
@@ -603,6 +667,8 @@ impl BgwmApp {
                 if let Err(e) = crate::startup::apply(&startup) {
                     warn!("startup registration sync failed: {e}");
                 }
+                self.hand_over_to_admin = is_process_elevated(std::process::id()) == Some(false)
+                    && crate::startup::admin::hand_over(&startup);
                 info!("config reloaded after settings save");
             }
             Err(e) => warn!("config reload failed: {e}"),
@@ -610,7 +676,19 @@ impl BgwmApp {
     }
 
     fn sync_startup_registration(&self) {
-        let startup = self.config.lock().expect("config poisoned").startup.clone();
+        let mut config = self.config.lock().expect("config poisoned").clone();
+        match crate::startup::admin::follow_executable(&mut config.startup) {
+            Ok(true) => {
+                info!("administrator task now opens this copy of BGWM");
+                if let Err(e) = config::save(&config) {
+                    warn!("failed to save config: {e}");
+                }
+                *self.config.lock().expect("config poisoned") = config.clone();
+            }
+            Ok(false) => {}
+            Err(e) => warn!("failed to update the administrator task: {e}"),
+        }
+        let startup = config.startup;
         if let Err(e) = crate::startup::apply(&startup) {
             warn!("startup registration sync failed: {e}");
         }
@@ -624,9 +702,7 @@ impl BgwmApp {
             }
         }
         for event in hotkey_events {
-            if let HotkeyEvent::HookError(msg) = event {
-                error!("hotkey hook error: {msg}");
-            }
+            self.handle_hotkey_event(event);
         }
 
         let mut window_events = Vec::new();
@@ -640,8 +716,12 @@ impl BgwmApp {
         }
 
         self.poll_pending_app_routes();
-        self.poll_key_buffer_cleanup();
         self.poll_theme_change();
+        if self.tray_retry_at.is_some_and(|due| due <= Instant::now()) {
+            self.refresh_workspace_state();
+            self.schedule_tray_menu_rebuild();
+            self.refresh_tray_icon();
+        }
         self.poll_config_reload();
         self.refresh_settings_child();
         self.poll_pending_tray_action();
@@ -655,42 +735,6 @@ impl BgwmApp {
         }
         self.last_light_theme = Some(light);
         self.refresh_tray_icon();
-    }
-
-    fn schedule_key_buffer_cleanup(&mut self) {
-        if self.hotkeys.is_some() {
-            self.key_buffer_cleanup_due = Some(Instant::now() + KEY_BUFFER_CLEANUP_DELAY);
-        }
-    }
-
-    fn poll_key_buffer_cleanup(&mut self) {
-        let Some(due) = self.key_buffer_cleanup_due else {
-            return;
-        };
-
-        let now = Instant::now();
-        if due > now {
-            return;
-        }
-
-        let Some(engine) = &self.hotkeys else {
-            self.key_buffer_cleanup_due = None;
-            return;
-        };
-
-        if engine.any_keys_down() {
-            self.key_buffer_cleanup_due = Some(now + KEY_BUFFER_CLEANUP_DELAY);
-            return;
-        }
-
-        engine.clear_pressed_key_buffer();
-        self.key_buffer_cleanup_due = None;
-    }
-
-    fn next_background_wake(&self) -> Instant {
-        let default_wake = Instant::now() + BACKGROUND_POLL_INTERVAL;
-        self.key_buffer_cleanup_due
-            .map_or(default_wake, |due| due.min(default_wake))
     }
 
     fn refresh_settings_child(&mut self) {
@@ -710,7 +754,15 @@ impl ApplicationHandler<UserEvent> for BgwmApp {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.poll_background();
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_background_wake()));
+        if self.hand_over_to_admin {
+            info!("giving way to BGWM as administrator");
+            self.shutdown();
+            event_loop.exit();
+            return;
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(
+            Instant::now() + BACKGROUND_POLL_INTERVAL,
+        ));
     }
 
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: winit::event::StartCause) {
@@ -744,9 +796,8 @@ impl ApplicationHandler<UserEvent> for BgwmApp {
                     return;
                 }
                 if let Some(ws) = menu_workspace_from_id(&id) {
-                    match virtual_desktop::switch_to_workspace(ws) {
-                        Ok(()) => self.schedule_key_buffer_cleanup(),
-                        Err(e) => warn!("tray switch failed: {e}"),
+                    if let Err(e) = virtual_desktop::switch_to_workspace(ws) {
+                        warn!("tray switch failed: {e}");
                     }
                 }
             }
@@ -768,13 +819,19 @@ impl ApplicationHandler<UserEvent> for BgwmApp {
     }
 }
 
+/// Programs must not inherit administrator rights from BGWM, so Explorer starts them then.
+fn launch(executable: &str) -> std::io::Result<std::process::Child> {
+    if is_process_elevated(std::process::id()) == Some(true) {
+        std::process::Command::new("explorer.exe")
+            .arg(executable)
+            .spawn()
+    } else {
+        std::process::Command::new(executable).spawn()
+    }
+}
+
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("bgwm=info")),
-        )
-        .init();
+    crate::logging::init();
 
     info!("starting BGWM");
 

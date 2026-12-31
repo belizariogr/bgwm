@@ -31,6 +31,50 @@ pub fn process_id_for_hwnd(hwnd: isize) -> Option<u32> {
     }
 }
 
+pub fn window_class(hwnd: HWND) -> String {
+    let mut buffer = [0u16; 128];
+    // SAFETY: the buffer outlives the call and its length is passed along.
+    let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut buffer) };
+    String::from_utf16_lossy(&buffer[..len.max(0) as usize])
+}
+
+/// File name of the executable of a process.
+pub fn process_name(pid: u32) -> Option<String> {
+    let path = full_process_image_path_for_pid(pid)?;
+    Some(Path::new(&path).file_name()?.to_str()?.to_owned())
+}
+
+/// `None` when Windows does not tell.
+pub fn is_process_elevated(pid: u32) -> Option<bool> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Security::{
+        GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::OpenProcessToken;
+
+    // SAFETY: the out pointers are valid during the calls, and both handles are closed.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut token = HANDLE::default();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        let _ = CloseHandle(process);
+        opened.ok()?;
+
+        let mut elevation = TOKEN_ELEVATION::default();
+        let mut size = 0;
+        let read = GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(std::ptr::from_mut(&mut elevation).cast()),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut size,
+        );
+        let _ = CloseHandle(token);
+        read.ok()?;
+        Some(elevation.TokenIsElevated != 0)
+    }
+}
+
 pub fn is_window_valid(hwnd: isize) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 

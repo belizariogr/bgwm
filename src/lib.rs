@@ -5,10 +5,11 @@ pub mod virtual_desktop;
 pub mod window_tracking;
 
 mod app;
+mod logging;
 mod process_job;
 pub mod settings;
 mod single_instance;
-mod startup;
+pub mod startup;
 mod tray;
 mod updater;
 
