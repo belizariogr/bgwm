@@ -70,6 +70,7 @@ Default bindings:
 | Switch window between floating and tiled (tiled workspaces) | `Win+Shift+F` |
 | Move tile to the left, right, up or down | `Win+Shift+arrow` |
 | Flip the split of a tile between side by side and stacked | `Win+Shift+O` |
+| Grow or shrink a tile | `Win+Shift++` / `Win+Shift+-` |
 
 
 Example config fragment:

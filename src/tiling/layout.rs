@@ -123,6 +123,8 @@ pub fn neighbor(
 const FIRST_DIRECTION: Direction = Direction::SideBySide;
 /// Leaves something of both parts to grab with the mouse.
 const SMALLEST_SHARE: f64 = 0.1;
+/// What a hotkey adds to the share of a window.
+const SHARE_STEP: f64 = 0.05;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Node {
@@ -288,6 +290,16 @@ impl Layout {
             } else {
                 &mut split.second
             };
+        }
+    }
+
+    /// Makes a window wider and taller, or narrower and shorter, wherever it has a neighbor.
+    pub fn grow(&mut self, hwnd: isize, larger: bool, screen: &Screen) {
+        let step = if larger { SHARE_STEP } else { -SHARE_STEP };
+        if let Some(root) = self.0.as_mut().filter(|root| root.contains(hwnd)) {
+            for direction in [Direction::SideBySide, Direction::Stacked] {
+                root.grow(hwnd, step, direction, FIRST_DIRECTION, screen);
+            }
         }
     }
 
@@ -522,6 +534,38 @@ impl Node {
             Self::Window(hwnd) => sizes.get(hwnd).copied().unwrap_or(0),
             Self::Split(split) => split.fit(sizes, swapped, direction, expected, screen),
         }
+    }
+
+    /// Changes the closest visible split in that direction. Returns false if there is none.
+    fn grow(
+        &mut self,
+        hwnd: isize,
+        step: f64,
+        direction: Direction,
+        expected: Direction,
+        screen: &Screen,
+    ) -> bool {
+        let Self::Split(split) = self else {
+            return false;
+        };
+        let is_visible = split.is_visible(screen);
+        let own = split.direction(expected);
+        let inside = if is_visible { own.other() } else { expected };
+        let is_first = split.part_with(hwnd).1;
+        let part = if is_first {
+            &mut split.first
+        } else {
+            &mut split.second
+        };
+        if part.grow(hwnd, step, direction, inside, screen) {
+            return true;
+        }
+        if !is_visible || own != direction {
+            return false;
+        }
+        let step = if is_first { step } else { -step };
+        split.share = (split.share + step).clamp(SMALLEST_SHARE, 1.0 - SMALLEST_SHARE);
+        true
     }
 
     /// Whether the window shares some of this space with another visible one.
@@ -790,6 +834,36 @@ mod tests {
 
         let mut one = layout(1);
         one.flip(1, &plain());
+        assert_eq!(one, layout(1));
+    }
+
+    #[test]
+    fn growing_and_shrinking_both_directions() {
+        let size = |layout: &Layout, hwnd: isize| {
+            let places = layout.places(&plain());
+            let place = places.iter().find(|(other, _)| *other == hwnd).unwrap().1;
+            (place.right - place.left, place.bottom - place.top)
+        };
+        let mut three = layout(3);
+        let (width, height) = size(&three, 3);
+        three.grow(3, true, &plain());
+        let larger = size(&three, 3);
+        assert!(larger.0 > width && larger.1 > height);
+        three.grow(3, false, &plain());
+        assert_eq!(size(&three, 3), (width, height));
+
+        // The first one only has a neighbor beside it.
+        let before = size(&three, 1);
+        three.grow(1, true, &plain());
+        assert!(size(&three, 1).0 > before.0 && size(&three, 1).1 == before.1);
+
+        for _ in 0..30 {
+            three.grow(1, true, &plain());
+        }
+        assert!(size(&three, 2).0 > 0);
+
+        let mut one = layout(1);
+        one.grow(1, true, &plain());
         assert_eq!(one, layout(1));
     }
 

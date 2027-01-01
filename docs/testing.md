@@ -83,6 +83,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Tile it again, set the workspace to **Floating**, or exit BGWM: the window no longer stays in front.
 - [ ] `Win+Shift+arrow` on a tile: it swaps with the nearest tile on that side, keeps its size in that direction and the focus. Without one there nothing happens. With two monitors, from the edge it swaps with a tile of the other one.
 - [ ] `Win+Shift+O` on a tile: it and its neighbor change between side by side and stacked. Alone it does nothing.
+- [ ] `Win+Shift++` and `Win+Shift+-` on a tile, with the keys of the main keyboard and of the number pad: it grows and shrinks a bit at each press, in width and height where it has neighbors, and they follow.
 - [ ] In a floating workspace that hotkey does nothing.
 - [ ] Change it in **Settings > Hotkeys > Application hotkeys**, or leave it empty: works after saving. With a hotkey already used, saving shows an error.
 - [ ] Add a program to **Tile only the first window**, e.g. WhatsApp: its main window is tiled and a call window floats with its own size. Same with the main window minimized or on another workspace.

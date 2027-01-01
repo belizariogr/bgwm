@@ -7,17 +7,21 @@ pub enum WindowCommand {
     ToggleFloating,
     Move(Side),
     FlipSplit,
+    Grow,
+    Shrink,
 }
 
 impl WindowCommand {
     /// In the order of the settings window.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::ToggleFloating,
         Self::Move(Side::Left),
         Self::Move(Side::Right),
         Self::Move(Side::Up),
         Self::Move(Side::Down),
         Self::FlipSplit,
+        Self::Grow,
+        Self::Shrink,
     ];
 
     /// Name in the configuration file.
@@ -29,6 +33,8 @@ impl WindowCommand {
             Self::Move(Side::Up) => "move_up",
             Self::Move(Side::Down) => "move_down",
             Self::FlipSplit => "flip_split",
+            Self::Grow => "grow",
+            Self::Shrink => "shrink",
         }
     }
 
@@ -40,6 +46,8 @@ impl WindowCommand {
             Self::Move(Side::Up) => "Move up",
             Self::Move(Side::Down) => "Move down",
             Self::FlipSplit => "Flip side by side and stacked",
+            Self::Grow => "Grow",
+            Self::Shrink => "Shrink",
         }
     }
 
@@ -52,6 +60,8 @@ impl WindowCommand {
             Self::Move(Side::Up) => "Win+Shift+Up",
             Self::Move(Side::Down) => "Win+Shift+Down",
             Self::FlipSplit => "Win+Shift+O",
+            Self::Grow => "Win+Shift++",
+            Self::Shrink => "Win+Shift+-",
         }
     }
 }

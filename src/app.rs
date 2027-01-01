@@ -244,11 +244,17 @@ impl BgwmApp {
         let window = window
             .into_iter()
             .map(|(command, hotkey)| (hotkey, HotkeyAction::Window(command)));
-        switch
+        let mut bindings: HotkeyBindings = switch
             .chain(move_window)
             .chain(launch)
             .chain(window)
-            .collect()
+            .collect();
+        let number_pad: HotkeyBindings = bindings
+            .iter()
+            .filter_map(|(hotkey, action)| Some((hotkey.on_number_pad()?, action.clone())))
+            .collect();
+        bindings.extend(number_pad);
+        bindings
     }
 
     fn start_hotkeys(&mut self) {
@@ -536,6 +542,8 @@ impl BgwmApp {
             WindowCommand::ToggleFloating => self.tiler.toggle_floating(workspace, hwnd),
             WindowCommand::Move(side) => self.tiler.move_tile(workspace, hwnd, side),
             WindowCommand::FlipSplit => self.tiler.flip_split(workspace, hwnd),
+            WindowCommand::Grow => self.tiler.grow(workspace, hwnd, true),
+            WindowCommand::Shrink => self.tiler.grow(workspace, hwnd, false),
         }
         self.schedule_tiling_now();
     }

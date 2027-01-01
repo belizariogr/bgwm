@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use thiserror::Error;
-use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VIRTUAL_KEY, VK_ADD, VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Modifiers {
@@ -85,10 +87,17 @@ impl Eq for Hotkey {}
 
 impl Hotkey {
     pub fn parse(input: &str) -> Result<Self, HotkeyParseError> {
+        // The last `+` of `Win++` is the key.
+        let input = input.trim();
+        let (input, plus) = match input.strip_suffix('+') {
+            Some(rest) if rest.is_empty() || rest.trim_end().ends_with('+') => (rest, Some("+")),
+            _ => (input, None),
+        };
         let tokens: Vec<&str> = input
             .split('+')
             .map(str::trim)
             .filter(|s| !s.is_empty())
+            .chain(plus)
             .collect();
         if tokens.is_empty() {
             return Err(HotkeyParseError::Empty);
@@ -121,6 +130,19 @@ impl Hotkey {
             modifiers,
             key,
             display,
+        })
+    }
+
+    /// The same hotkey with the other `+` or `-` of the keyboard, in the number pad.
+    pub fn on_number_pad(&self) -> Option<Self> {
+        let key = match self.key {
+            VK_OEM_PLUS => VK_ADD,
+            VK_OEM_MINUS => VK_SUBTRACT,
+            _ => return None,
+        };
+        Some(Self {
+            key,
+            ..self.clone()
         })
     }
 
@@ -179,6 +201,8 @@ fn token_to_vk(token: &str) -> Option<VIRTUAL_KEY> {
         "RIGHT" => Some(VIRTUAL_KEY(0x27)),
         "UP" => Some(VIRTUAL_KEY(0x26)),
         "DOWN" => Some(VIRTUAL_KEY(0x28)),
+        "+" | "PLUS" => Some(VK_OEM_PLUS),
+        "-" | "MINUS" => Some(VK_OEM_MINUS),
         _ => None,
     }
 }
@@ -286,6 +310,14 @@ pub fn hotkey_help_sections() -> &'static [HotkeyHelpSection] {
                     primary: "Down",
                     aliases: &[],
                 },
+                HotkeyHelpEntry {
+                    primary: "+",
+                    aliases: &["Plus"],
+                },
+                HotkeyHelpEntry {
+                    primary: "-",
+                    aliases: &["Minus"],
+                },
             ],
         },
     ];
@@ -316,6 +348,24 @@ mod tests {
     fn normalize_super_alias() {
         let hk = Hotkey::parse("Super+3").unwrap();
         assert!(hk.modifiers.win);
+    }
+
+    #[test]
+    fn plus_is_a_key_and_a_separator() {
+        for text in ["Win+Shift++", "win + shift + +", "Win+Shift+Plus"] {
+            let hotkey = Hotkey::parse(text).unwrap();
+            assert!(hotkey.modifiers.win && hotkey.modifiers.shift);
+            assert_eq!(hotkey.key, VK_OEM_PLUS);
+            assert_eq!(Hotkey::parse(&hotkey.display).unwrap(), hotkey);
+            assert_eq!(hotkey.on_number_pad().unwrap().key, VK_ADD);
+        }
+        assert_eq!(Hotkey::parse("+").unwrap().key, VK_OEM_PLUS);
+        assert_eq!(Hotkey::parse("Win+Shift+-").unwrap().key, VK_OEM_MINUS);
+        assert_eq!(
+            Hotkey::parse("Win+Shift+"),
+            Err(HotkeyParseError::MissingKey)
+        );
+        assert!(Hotkey::parse("Win+A").unwrap().on_number_pad().is_none());
     }
 
     #[test]

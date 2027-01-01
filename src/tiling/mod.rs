@@ -602,6 +602,23 @@ impl Tiler {
 
     /// Side by side becomes stacked and the other way around, for a tile and its neighbor.
     pub fn flip_split(&mut self, workspace: u128, hwnd: isize) {
+        self.change_layout(workspace, hwnd, |layout, screen| layout.flip(hwnd, screen));
+    }
+
+    /// Makes a tile larger or smaller, and its neighbors the opposite.
+    pub fn grow(&mut self, workspace: u128, hwnd: isize, larger: bool) {
+        self.change_layout(workspace, hwnd, |layout, screen| {
+            layout.grow(hwnd, larger, screen);
+        });
+    }
+
+    /// For the layout of a tile. Takes effect the next time the windows are arranged.
+    fn change_layout(
+        &mut self,
+        workspace: u128,
+        hwnd: isize,
+        change: impl FnOnce(&mut Layout, &Screen),
+    ) {
         if self.drag.is_some() || self.is_enlarged(workspace, hwnd) {
             return;
         }
@@ -616,7 +633,7 @@ impl Tiler {
         let screen = self.screen(monitor);
         if let (Some(screen), Some(layout)) = (screen, self.layouts.get_mut(&(workspace, monitor)))
         {
-            layout.flip(hwnd, &screen);
+            change(layout, &screen);
         }
     }
 
