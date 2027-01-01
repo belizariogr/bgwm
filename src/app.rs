@@ -460,6 +460,9 @@ impl BgwmApp {
     fn apply_tiling_settings(&mut self) {
         let config = self.config.lock().expect("config poisoned");
         self.tiler.set_first_window_only(&config.first_window_only);
+        let floating = config.app_rules.iter().filter(|rule| rule.floating);
+        self.tiler
+            .set_floating_programs(floating.map(|rule| rule.executable.clone()).collect());
         self.tiler.set_spacing(config.tiling_spacing);
         drop(config);
         self.schedule_tiling();
@@ -491,7 +494,7 @@ impl BgwmApp {
             return;
         }
         match virtual_desktop::current_workspace_id() {
-            Ok(workspace) => self.tiler.prepare(workspace, hwnd, pid),
+            Ok(workspace) => self.tiler.prepare(workspace, hwnd, pid, &executable),
             Err(e) => debug!("cannot prepare a window: {e}"),
         }
     }

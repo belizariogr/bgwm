@@ -9,7 +9,7 @@ A fast, Windows-only desktop utility written in **Rust** for virtual desktop (wo
 - **Tray indicator** — Shows the active workspace number using assets from `assets/tray/ref/`.
 - **Tray menu** — Right-click to jump to any workspace.
 - **Settings: hotkeys** — Detects how many desktops exist and lets you assign switch/move hotkeys per workspace.
-- **Settings: app rules** — Map executables to workspaces (e.g. `chrome.exe` → Workspace 1). When the app’s main window opens, it is moved there and that desktop is activated.
+- **Settings: app rules** — Map executables to workspaces (e.g. `chrome.exe` → Workspace 1). When the app’s main window opens, it is moved there and that desktop is activated. A rule can also make the windows of a program float in tiled workspaces.
 - **Move window hotkeys** — Send the focused window to a workspace and switch to it (default: `Win+Shift+1..9`).
 - **Move windows from anywhere** — Hold `Win` and drag a window by any part of it. With the right button it is resized (**Settings > General**, off by default).
 - **Tiled workspaces** — Windows share the screen automatically in a Fibonacci layout. Choose per workspace whether they float instead (**Settings > Tiling**). For programs you choose, only the first window of each process is tiled. The space around and between windows is configurable.

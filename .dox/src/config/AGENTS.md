@@ -28,7 +28,7 @@ What the user can configure, and how it is validated and stored.
   window shows it.
 - **App rules match by full path or by file name.** A full path matches only that file, so two
   programs with the same name can have different rules. A name alone matches any folder.
-- **A rule may have only a hotkey or only a workspace**, but not neither.
+- **A rule may have only a hotkey, only a workspace or only floating windows**, but not none of them.
 
 - **Defaults of new window hotkeys are added when the file is loaded, unless the user already has that
   hotkey for something else.** It would fail the duplicate check, and the file would not load. An

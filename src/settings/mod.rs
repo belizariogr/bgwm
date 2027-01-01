@@ -16,9 +16,10 @@ use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 pub const SETTINGS_WINDOW_TITLE: &str = "BGWM Settings";
 const APP_RULE_WORKSPACE_WIDTH: f32 = 150.0;
 const APP_RULE_HOTKEY_WIDTH: f32 = 150.0;
+const APP_RULE_LAYOUT_WIDTH: f32 = 96.0;
 const APP_RULE_REMOVE_WIDTH: f32 = 44.0;
 const APP_RULE_BROWSE_WIDTH: f32 = 32.0;
-const APP_RULE_ROW_COLUMNS: f32 = 5.0;
+const APP_RULE_ROW_COLUMNS: f32 = 6.0;
 /// Height of input controls inside an app-rule row.
 const APP_RULE_FIELD_HEIGHT: f32 = 26.0;
 /// Shared row height for the Hotkeys and App rules grids so both tabs match.
@@ -822,7 +823,7 @@ impl SettingsApp {
         section_card_with_action(
             ui,
             "Launch routing",
-            "Route new windows to a workspace, launch with a hotkey, or both. Leave workspace empty for launch-only rules.",
+            "For each program: the workspace of new windows, a launch hotkey, and whether its windows are tiled or float in tiled workspaces. Leave empty what you do not need.",
             |ui| {
                 if ui
                     .add(
@@ -867,7 +868,7 @@ impl SettingsApp {
                     let mut picker_actions = Vec::new();
 
                     egui::Grid::new("app_rules_grid")
-                        .num_columns(5)
+                        .num_columns(APP_RULE_ROW_COLUMNS as usize)
                         .spacing([item_spacing, 4.0])
                         .min_col_width(0.0)
                         .min_row_height(APP_RULE_ROW_HEIGHT)
@@ -885,6 +886,10 @@ impl SettingsApp {
                             ui.add_sized(
                                 [APP_RULE_HOTKEY_WIDTH, row_height],
                                 egui::Label::new(column_header("Hotkey")),
+                            );
+                            ui.add_sized(
+                                [APP_RULE_LAYOUT_WIDTH, row_height],
+                                egui::Label::new(column_header("Windows")),
                             );
                             ui.add_sized([APP_RULE_REMOVE_WIDTH, row_height], egui::Label::new(""));
                             ui.end_row();
@@ -943,6 +948,22 @@ impl SettingsApp {
                                             .horizontal_align(egui::Align::Center),
                                     );
                                 });
+                                app_rule_centered_cell(ui, APP_RULE_LAYOUT_WIDTH, |ui| {
+                                    let label =
+                                        |floating| if floating { "Floating" } else { "Tiled" };
+                                    egui::ComboBox::from_id_salt(("app_rule_layout", idx))
+                                        .width(ui.available_width())
+                                        .selected_text(label(rule.floating))
+                                        .show_ui(ui, |ui| {
+                                            for value in [false, true] {
+                                                ui.selectable_value(
+                                                    &mut rule.floating,
+                                                    value,
+                                                    label(value),
+                                                );
+                                            }
+                                        });
+                                });
                                 ui.allocate_ui_with_layout(
                                     Vec2::new(APP_RULE_REMOVE_WIDTH, APP_RULE_ROW_HEIGHT),
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -986,6 +1007,7 @@ impl SettingsApp {
                 executable: String::new(),
                 workspace: None,
                 launch_hotkey: String::new(),
+                floating: false,
             });
         }
     }
@@ -1648,6 +1670,7 @@ fn app_rule_executable_width(row_width: f32, item_spacing: f32) -> f32 {
     let fixed = APP_RULE_BROWSE_WIDTH
         + APP_RULE_WORKSPACE_WIDTH
         + APP_RULE_HOTKEY_WIDTH
+        + APP_RULE_LAYOUT_WIDTH
         + APP_RULE_REMOVE_WIDTH
         + item_spacing * (APP_RULE_ROW_COLUMNS - 1.0);
     (row_width - fixed).max(120.0)

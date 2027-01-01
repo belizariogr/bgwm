@@ -54,6 +54,9 @@ pub struct AppRule {
     /// Hotkey to launch or focus this app. Empty string disables the binding.
     #[serde(default)]
     pub launch_hotkey: String,
+    /// Its windows float in tiled workspaces until the user tiles them.
+    #[serde(default)]
+    pub floating: bool,
 }
 
 /// Moves what a key or combo does to another one.
@@ -290,9 +293,9 @@ impl Config {
                     "app rule workspace must be >= 1 when set".into(),
                 ));
             }
-            if rule.workspace.is_none() && rule.launch_hotkey.trim().is_empty() {
+            if rule.workspace.is_none() && rule.launch_hotkey.trim().is_empty() && !rule.floating {
                 return Err(ConfigError::Validation(format!(
-                    "app rule for {} must define a workspace and/or launch hotkey",
+                    "app rule for {} must define a workspace, a launch hotkey or floating windows",
                     rule.executable
                 )));
             }
@@ -761,6 +764,7 @@ mod tests {
             executable: r"C:\Apps\launch.exe".into(),
             workspace: None,
             launch_hotkey: "Win+Alt+L".into(),
+            floating: false,
         });
         config.validate().unwrap();
     }
@@ -772,8 +776,20 @@ mod tests {
             executable: r"C:\Apps\orphan.exe".into(),
             workspace: None,
             launch_hotkey: String::new(),
+            floating: false,
         });
         assert!(config.validate().is_err());
+        config.app_rules[0].floating = true;
+        config.validate().unwrap();
+        let json = serde_json::to_string(&config).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
+    }
+
+    #[test]
+    fn app_rules_of_older_files_are_tiled() {
+        let rule: AppRule =
+            serde_json::from_str(r#"{"executable":"a.exe","workspace":1}"#).unwrap();
+        assert!(!rule.floating);
     }
 
     #[test]
@@ -783,11 +799,13 @@ mod tests {
             executable: r"C:\Apps\a.exe".into(),
             workspace: Some(1),
             launch_hotkey: "Win+A".into(),
+            floating: false,
         });
         config.app_rules.push(AppRule {
             executable: r"C:\Apps\b.exe".into(),
             workspace: Some(2),
             launch_hotkey: "Win+A".into(),
+            floating: false,
         });
         assert!(config.validate().is_err());
     }

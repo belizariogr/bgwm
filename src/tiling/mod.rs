@@ -140,6 +140,9 @@ pub struct Tiler {
     /// Windows that Windows does not let BGWM move.
     refused: HashSet<isize>,
     first_windows: FirstWindows,
+    /// Executables (see `matches_executable`) whose windows float, and those windows.
+    floating_programs: Vec<String>,
+    floating: HashSet<isize>,
     /// Windows that the user switched, and whether they float. Until they are closed.
     chosen: HashMap<isize, bool>,
     /// Where windows were when the user switched them to tiled.
@@ -170,6 +173,7 @@ impl Tiler {
         self.refused.remove(&hwnd);
         self.appeared.remove(&hwnd);
         self.first_windows.remove(hwnd);
+        self.floating.remove(&hwnd);
         self.chosen.remove(&hwnd);
         self.floating_bounds.remove(&hwnd);
         self.dropped.remove(&hwnd);
@@ -202,18 +206,26 @@ impl Tiler {
             {
                 self.floating_bounds.insert(hwnd, bounds);
             }
-        } else if !self.is_enlarged(workspace, hwnd) {
-            let Some(screen) = window::work_area(window::monitor(hwnd)) else {
-                return;
-            };
-            let bounds = self
-                .floating_bounds
-                .get(&hwnd)
-                .copied()
-                .filter(|bounds| bounds.overlaps(&screen))
-                .unwrap_or_else(|| screen.center());
-            self.place(hwnd, bounds);
+        } else {
+            self.leave_tile(workspace, hwnd);
         }
+    }
+
+    /// Moves a tile that starts to float away from its place.
+    fn leave_tile(&mut self, workspace: u128, hwnd: isize) {
+        if self.is_enlarged(workspace, hwnd) {
+            return;
+        }
+        let Some(screen) = window::work_area(window::monitor(hwnd)) else {
+            return;
+        };
+        let bounds = self
+            .floating_bounds
+            .get(&hwnd)
+            .copied()
+            .filter(|bounds| bounds.overlaps(&screen))
+            .unwrap_or_else(|| screen.center());
+        self.place(hwnd, bounds);
     }
 
     /// Takes effect the next time the windows are arranged.
@@ -225,6 +237,45 @@ impl Tiler {
     pub fn set_first_window_only(&mut self, programs: &[String]) {
         if self.first_windows.set_programs(programs) {
             self.find_first_windows(&enumerate_main_windows());
+        }
+    }
+
+    /// Programs whose windows float. Takes effect the next time the windows are arranged.
+    pub fn set_floating_programs(&mut self, programs: Vec<String>) {
+        if self.floating_programs != programs {
+            self.floating_programs = programs;
+            self.floating.clear();
+        }
+    }
+
+    fn is_floating_program(&self, executable: &str) -> bool {
+        self.floating_programs
+            .iter()
+            .any(|program| matches_executable(program, executable))
+    }
+
+    /// Unless the user switched the window.
+    fn floats_by_default(&self, hwnd: isize) -> bool {
+        self.floating.contains(&hwnd) || self.first_windows.is_later(hwnd)
+    }
+
+    /// Finds the windows of programs that float. Those that had a tile until now leave it.
+    fn find_floating_windows(&mut self, workspace: u128, open: &[MainWindowInfo]) {
+        for info in open {
+            if !self.is_floating_program(&info.executable_path) || !self.floating.insert(info.hwnd)
+            {
+                continue;
+            }
+            let has_tile = self
+                .workspaces
+                .get(&workspace)
+                .is_some_and(|tiles| tiles.iter().any(|tile| tile.hwnd == info.hwnd));
+            if has_tile
+                && !self.chosen.contains_key(&info.hwnd)
+                && belongs_to_current_workspace(info.hwnd, false)
+            {
+                self.leave_tile(workspace, info.hwnd);
+            }
         }
     }
 
@@ -543,9 +594,10 @@ impl Tiler {
 
     /// Puts a window that is not visible yet where it will go, so that it does not jump there
     /// after appearing. The others only make room once it appears, as it may never do.
-    pub fn prepare(&self, workspace: u128, hwnd: isize, pid: u32) {
+    pub fn prepare(&self, workspace: u128, hwnd: isize, pid: u32, executable: &str) {
         if self.tracks(hwnd)
             || self.first_windows.next_floats(pid)
+            || self.is_floating_program(executable)
             || self.refused.contains(&hwnd)
             || !window::is_resizable(hwnd)
             || window::is_maximized(hwnd)
@@ -692,20 +744,20 @@ impl Tiler {
             .retain(|_, since| since.elapsed() < UNKNOWN_WORKSPACE_TIME);
         let open = enumerate_main_windows();
         self.find_first_windows(&open);
+        self.find_floating_windows(workspace, &open);
 
-        let (appeared, first_windows) = (&self.appeared, &self.first_windows);
-        let chosen = &self.chosen;
+        let mut tiles = self.workspaces.remove(&workspace).unwrap_or_default();
         let belongs = |hwnd| {
-            let floats = chosen.get(&hwnd).copied();
-            !floats.unwrap_or_else(|| first_windows.is_later(hwnd))
-                && belongs_to_current_workspace(hwnd, appeared.contains_key(&hwnd))
+            let floats = self.chosen.get(&hwnd).copied();
+            !floats.unwrap_or_else(|| self.floats_by_default(hwnd))
+                && belongs_to_current_workspace(hwnd, self.appeared.contains_key(&hwnd))
         };
-        let tiles = self.workspaces.entry(workspace).or_default();
         update(
-            tiles,
+            &mut tiles,
             |hwnd| is_window_valid(hwnd) && belongs(hwnd),
             &tileable_windows(open, &self.refused, belongs),
         );
+        self.workspaces.insert(workspace, tiles);
 
         let dragged = self.drag.as_ref().map(|drag| drag.hwnd);
         loop {

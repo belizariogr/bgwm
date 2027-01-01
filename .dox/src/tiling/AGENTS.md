@@ -97,6 +97,9 @@ Arranges the windows of a tiled workspace so that they share the screen.
   starts have no known order, so the largest counts as the first.
 - **A hotkey switches the focused window between floating and tiled** (user). The choice lasts until the
   window closes, on every workspace, and wins over the list above.
+- **An app rule can make all windows of a program float** (user). `Win+Shift+F` still tiles one of them.
+  `Tiled` is the normal behavior and not a third state: it does not override the list above, and has no effect
+  in floating workspaces.
 - **A tile that starts to float goes to the middle of its monitor, with two thirds of each side**, or
   back to where it floated before. Left in its tile it would look as if nothing happened, above all
   when alone. Its original size is not known, as windows are placed before they are visible.

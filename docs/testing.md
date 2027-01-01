@@ -124,6 +124,8 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Close it and open it again: it is routed again.
 - [ ] Rule with a launch hotkey and no workspace (e.g. Alacritty): the hotkey opens the app focused, ready to type.
 - [ ] With that app open on another workspace, or minimized: the hotkey goes to its workspace and focuses it, also when another window was used last there.
+- [ ] Rule with **Windows** set to **Floating** and nothing else: new windows of the program open where it puts them, without jumping to a tile first, and stay in front of the tiles. `Win+Shift+F` tiles one.
+- [ ] Change that rule with a tiled window of the program open, and save: it goes to the middle and the others take its space. Back to **Tiled**: it gets a tile again. Same when it was minimized meanwhile, once restored.
 
 ## Edge cases
 
