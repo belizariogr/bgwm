@@ -10,10 +10,10 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, EnumWindows, FindWindowW, GetForegroundWindow,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, ShowWindow,
-    ASFW_ANY, SW_RESTORE,
+    ShowWindowAsync, ASFW_ANY, SW_RESTORE,
 };
 
-use crate::window_tracking::is_main_window;
+use crate::window_tracking::{is_main_window, is_responding};
 
 const DESKTOP_FOCUS_DELAY: Duration = Duration::from_millis(50);
 /// A window may stay hidden for a moment after the switch to its workspace.
@@ -146,8 +146,13 @@ fn activate_window(hwnd: HWND) -> bool {
             return false;
         }
 
+        let target_responds = is_responding(hwnd);
         if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
+            let _ = if target_responds {
+                ShowWindow(hwnd, SW_RESTORE)
+            } else {
+                ShowWindowAsync(hwnd, SW_RESTORE)
+            };
         }
 
         let foreground = GetForegroundWindow();
@@ -155,17 +160,38 @@ fn activate_window(hwnd: HWND) -> bool {
         let target_thread = GetWindowThreadProcessId(hwnd, None);
         let current_thread = GetCurrentThreadId();
 
-        let _ = AttachThreadInput(current_thread, target_thread, true);
-        let _ = AttachThreadInput(foreground_thread, target_thread, true);
+        // Sharing the input with a busy program would wait for it. One of the two is enough to be
+        // allowed to change the active window.
+        let foreground_responds = is_responding(foreground);
+        let threads = [
+            (current_thread, target_thread, target_responds),
+            (
+                foreground_thread,
+                target_thread,
+                target_responds && foreground_responds,
+            ),
+            (
+                current_thread,
+                foreground_thread,
+                !target_responds && foreground_responds,
+            ),
+        ];
+        let attach = |on: bool| {
+            for (from, to, _) in threads.iter().filter(|(.., responds)| *responds) {
+                let _ = AttachThreadInput(*from, *to, on);
+            }
+        };
+        attach(true);
         let _ = AllowSetForegroundWindow(ASFW_ANY);
 
         let accepted = SetForegroundWindow(hwnd).as_bool();
-        let _ = BringWindowToTop(hwnd);
+        if target_responds {
+            let _ = BringWindowToTop(hwnd);
+        }
         // Windows refuses the request while it is already activating the same window.
         let focused = accepted || GetForegroundWindow() == hwnd;
 
-        let _ = AttachThreadInput(foreground_thread, target_thread, false);
-        let _ = AttachThreadInput(current_thread, target_thread, false);
+        attach(false);
 
         if focused {
             debug!("focused hwnd {:?}", hwnd);

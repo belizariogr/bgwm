@@ -97,6 +97,16 @@ pub fn is_window_not_found(err: &VirtualDesktopError) -> bool {
     )
 }
 
+/// The window with the focus itself, which may be a dialog.
+pub fn active_hwnd() -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    // SAFETY: no preconditions.
+    let hwnd = unsafe { GetForegroundWindow() };
+    (!hwnd.0.is_null()).then_some(hwnd.0 as isize)
+}
+
+/// For a dialog, the main window that it belongs to.
 pub fn foreground_hwnd() -> Option<isize> {
     focused_hwnd()
 }

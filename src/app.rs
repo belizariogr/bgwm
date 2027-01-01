@@ -574,10 +574,11 @@ impl BgwmApp {
     }
 
     fn run_window_command(&mut self, command: WindowCommand) {
-        let Some(hwnd) = virtual_desktop::foreground_hwnd() else {
-            return;
-        };
         if command == WindowCommand::Close {
+            // A dialog and not the program that it belongs to.
+            let Some(hwnd) = virtual_desktop::active_hwnd() else {
+                return;
+            };
             if !may_be_closed(HWND(hwnd as *mut _)) {
                 debug!("the focused window is not closed: it belongs to Windows or is a pop-up");
             } else if let Err(e) = close_window(hwnd) {
@@ -585,6 +586,9 @@ impl BgwmApp {
             }
             return;
         }
+        let Some(hwnd) = virtual_desktop::foreground_hwnd() else {
+            return;
+        };
         // Asks Windows, as `current_workspace` may lag behind.
         let current = virtual_desktop::current_workspace_index()
             .and_then(|index| Ok((index, virtual_desktop::current_workspace_id()?)));

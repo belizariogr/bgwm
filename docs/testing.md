@@ -19,6 +19,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Map `Win+H` and `Ctrl+P` to nothing: they do nothing anywhere. `A` to nothing is refused.
 - [ ] Map `Backspace` to `F8` and `F8` to `Backspace`: held, `F8` erases repeatedly. Swap two letters, also with Shift held. `CapsLock` to `Escape` alone is refused, as no key would be Escape.
 - [ ] Map `Ctrl+C` to `Alt+Q` and `Alt+F4` to `Ctrl+Q`, and press the new ones: no menu opens, and no modifier stays pressed afterwards.
+- [ ] `Win+W` in a dialog (e.g. Save as) closes only the dialog.
 - [ ] `Win+W` closes a borderless window, and does nothing on the desktop, both taskbars, the Start menu and Task View.
 - [ ] Turn on **Settings > General > Moving windows**: hold Win and drag a window by its content. It moves, the program gets no click, and the Start menu stays closed. Tiles swap and divide as with the title bar, Esc undoes it, and a maximized window is restored under the mouse. Without Win, and with it off, clicks are normal. Nothing happens in full screen.
 - [ ] Same with the **right button**: the right and bottom edges follow the mouse, the others stay, and no context menu opens. Neighbors of a tile follow. In the last tile at the right the left edge follows instead, in the last one below the top edge, also when it reaches its smallest size. A tile with the whole width or height of the screen keeps it. Esc undoes it, and a maximized window is no longer maximized. Without Win the right button is normal.

@@ -99,6 +99,28 @@ pub fn is_window_valid(hwnd: isize) -> bool {
     unsafe { IsWindow(hwnd).as_bool() }
 }
 
+/// Calls that wait for a window must not be made while its program is busy: they block the caller, and
+/// Windows may skip the keyboard and mouse hooks meanwhile.
+pub fn is_responding(hwnd: HWND) -> bool {
+    use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_NULL};
+
+    const TIMEOUT_MS: u32 = 100;
+    // SAFETY: the message does nothing and carries no pointers.
+    let answered = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_NULL,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG,
+            TIMEOUT_MS,
+            None,
+        )
+    };
+    answered.0 != 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MainWindowInfo {
     pub hwnd: isize,

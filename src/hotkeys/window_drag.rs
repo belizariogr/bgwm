@@ -21,7 +21,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::hook::KeyboardHook;
 use crate::virtual_desktop;
-use crate::window_tracking::{is_dialog, is_full_screen, is_main_window, AppWindowEvent};
+use crate::window_tracking::{
+    is_dialog, is_full_screen, is_main_window, is_responding, AppWindowEvent,
+};
 
 /// Pixels that the mouse must move first, so that a click does not move the window.
 const THRESHOLD: i32 = 4;
@@ -312,6 +314,9 @@ fn on_press(action: Action, cursor: POINT, time: u32) -> bool {
 /// Moves or resizes the window with the mouse until the button is released.
 fn follow(mut action: Action, drag: &Drag, start: POINT, changed: impl Fn()) {
     let window = HWND(drag.hwnd as *mut _);
+    if !is_responding(window) {
+        return;
+    }
     if let Err(e) = virtual_desktop::focus_window(drag.hwnd) {
         debug!("could not activate the dragged window: {e}");
     }
@@ -324,8 +329,8 @@ fn follow(mut action: Action, drag: &Drag, start: POINT, changed: impl Fn()) {
     let mut origin = None;
     let mut last = before;
     loop {
-        // The mouse is somewhere else by now.
-        if drag.is_abandoned() {
+        // The mouse is somewhere else by now, or the window was closed.
+        if drag.is_abandoned() || rect(window).is_none() {
             return;
         }
         let is_last = drag.is_released();
