@@ -86,7 +86,16 @@ impl Slot {
         let place = self.place;
         let (width, height) = (place.right - place.left, place.bottom - place.top);
         let (divides, first) = match split {
-            Some(Direction::SideBySide) => (y >= place.bottom - height / 4, false),
+            // The lower corner away from the dragged window.
+            Some(Direction::SideBySide) => {
+                let middle = place.left + width / 2;
+                let is_far = if dragged.place.left > place.left {
+                    x < middle
+                } else {
+                    x >= middle
+                };
+                (is_far && y >= place.bottom - height / 4, false)
+            }
             // The two corners away from the dragged window.
             Some(Direction::Stacked) => {
                 let is_far = if dragged.place.top > place.top {
@@ -604,21 +613,26 @@ mod tests {
     }
 
     #[test]
-    fn beside_each_other_the_lowest_quarter_divides() {
-        let (target, dragged) = (slot(1, 0, 0), slot(2, 1000, 0));
-        for x in [10, 500, 990] {
-            let goal = |y| target.goal(&dragged, Some(Direction::SideBySide), (x, y));
-            assert_eq!(goal(10), Goal::Swap(1));
-            assert_eq!(goal(299), Goal::Swap(1));
-            let below = Goal::Divide {
-                target: 1,
-                direction: Direction::Stacked,
-                first: false,
-            };
-            assert_eq!(goal(300), below);
+    fn beside_each_other_the_far_lower_corner_divides() {
+        let (left, right) = (slot(1, 0, 0), slot(2, 1000, 0));
+        let above = |target| Goal::Divide {
+            target,
+            direction: Direction::Stacked,
+            first: false,
+        };
+        let goal = |x, y| left.goal(&right, Some(Direction::SideBySide), (x, y));
+        assert_eq!([goal(10, 300), goal(499, 390)], [above(1); 2]);
+        for (x, y) in [(10, 10), (10, 299), (500, 390), (990, 390)] {
+            assert_eq!(goal(x, y), Goal::Swap(1));
         }
-        assert_eq!(target.goal(&dragged, None, (990, 390)), Goal::Swap(1));
-        assert_eq!(target.goal(&target, None, (990, 390)), Goal::Stay);
+
+        let goal = |x, y| right.goal(&left, Some(Direction::SideBySide), (x, y));
+        assert_eq!(goal(1499, 390), Goal::Swap(2));
+        assert_eq!(goal(1990, 299), Goal::Swap(2));
+        assert_eq!(goal(1500, 300), above(2));
+
+        assert_eq!(left.goal(&right, None, (10, 390)), Goal::Swap(1));
+        assert_eq!(left.goal(&left, None, (10, 390)), Goal::Stay);
     }
 
     #[test]
