@@ -16,6 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::window_tracking::is_main_window;
 
 const DESKTOP_FOCUS_DELAY: Duration = Duration::from_millis(50);
+/// A window may stay hidden for a moment after the switch to its workspace.
+const PREFERRED_FOCUS_ATTEMPTS: u32 = 6;
 
 pub fn allow_foreground_from_background() {
     unsafe {
@@ -24,18 +26,28 @@ pub fn allow_foreground_from_background() {
 }
 
 /// Windows usually activates the last used window by itself. When it does not, this activates
-/// the first one in the stacking order, which is the last used.
-pub fn restore_focus_after_desktop_change() {
+/// the first one in the stacking order, which is the last used. `preferred` comes before both.
+pub fn restore_focus_after_desktop_change(preferred: Option<isize>) {
     let expected_workspace = match super::current_workspace_index() {
         Ok(idx) => idx,
         Err(_) => return,
     };
 
     std::thread::spawn(move || {
-        std::thread::sleep(DESKTOP_FOCUS_DELAY);
+        let attempts = if preferred.is_some() {
+            PREFERRED_FOCUS_ATTEMPTS
+        } else {
+            1
+        };
+        for _ in 0..attempts {
+            std::thread::sleep(DESKTOP_FOCUS_DELAY);
 
-        if super::current_workspace_index().ok() != Some(expected_workspace) {
-            return;
+            if super::current_workspace_index().ok() != Some(expected_workspace) {
+                return;
+            }
+            if preferred.is_some_and(focus_window_hwnd) {
+                return;
+            }
         }
 
         if is_last_used_window_active() {
@@ -147,8 +159,10 @@ fn activate_window(hwnd: HWND) -> bool {
         let _ = AttachThreadInput(foreground_thread, target_thread, true);
         let _ = AllowSetForegroundWindow(ASFW_ANY);
 
-        let focused = SetForegroundWindow(hwnd).as_bool();
+        let accepted = SetForegroundWindow(hwnd).as_bool();
         let _ = BringWindowToTop(hwnd);
+        // Windows refuses the request while it is already activating the same window.
+        let focused = accepted || GetForegroundWindow() == hwnd;
 
         let _ = AttachThreadInput(foreground_thread, target_thread, false);
         let _ = AttachThreadInput(current_thread, target_thread, false);

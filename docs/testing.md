@@ -54,6 +54,8 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Launch the app; its main window moves to workspace 2 and that desktop is activated.
 - [ ] Same with a program that creates helper windows while starting (e.g. BGMail), opened from the Start menu or taskbar.
 - [ ] Close it and open it again: it is routed again.
+- [ ] Rule with a launch hotkey and no workspace (e.g. Alacritty): the hotkey opens the app focused, ready to type.
+- [ ] With that app open on another workspace, or minimized: the hotkey goes to its workspace and focuses it, also when another window was used last there.
 
 ## Logging
 

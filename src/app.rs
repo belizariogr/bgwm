@@ -34,6 +34,8 @@ const ROUTE_RETRY_DELAYS: [Duration; 3] = [
 const TRAY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 /// How long a switch is protected from being undone by Windows (see `keep_last_switch`).
 const SWITCH_GUARD: Duration = Duration::from_millis(400);
+/// How long the first window of a program opened by hotkey may take to appear and still be focused.
+const LAUNCH_FOCUS_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKGROUND_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 #[derive(Debug)]
@@ -53,6 +55,14 @@ struct HotkeySwitch {
     from: u32,
     to: u32,
     at: Instant,
+    /// Window to activate on arrival, instead of the last used one.
+    focus: Option<isize>,
+}
+
+#[derive(Debug)]
+struct PendingLaunchFocus {
+    executable: String,
+    until: Instant,
 }
 
 #[derive(Debug)]
@@ -97,6 +107,7 @@ pub struct BgwmApp {
     /// Set when the last icon update failed because the shell was not ready.
     tray_retry_at: Option<Instant>,
     last_switch: Option<HotkeySwitch>,
+    pending_launch_focus: Option<PendingLaunchFocus>,
     popup_blocker: Option<SwitchPopupBlocker>,
 }
 
@@ -124,6 +135,7 @@ impl BgwmApp {
             last_light_theme: None,
             tray_retry_at: None,
             last_switch: None,
+            pending_launch_focus: None,
             popup_blocker: None,
         }
     }
@@ -259,6 +271,7 @@ impl BgwmApp {
                 last.from = last.to;
                 last.to = workspace;
                 last.at = Instant::now();
+                last.focus = None;
             }
             return;
         }
@@ -268,6 +281,7 @@ impl BgwmApp {
                     from,
                     to: workspace,
                     at: Instant::now(),
+                    focus: None,
                 });
             }
             Err(e) => warn!("failed to switch to workspace {workspace}: {e}"),
@@ -308,7 +322,45 @@ impl BgwmApp {
         }
     }
 
+    /// Activates a window, going to its workspace first: Windows hides the windows of the other
+    /// workspaces, and a hidden window cannot be activated.
+    fn show_window(&mut self, hwnd: isize) {
+        // Windows pinned to all workspaces have no workspace and are always reachable.
+        if let Ok(workspace) = virtual_desktop::window_workspace_index(hwnd) {
+            if !self.is_on_workspace(workspace) {
+                self.go_to_workspace(workspace);
+                if let Some(switch) = self.last_switch.as_mut().filter(|s| s.to == workspace) {
+                    switch.focus = Some(hwnd);
+                }
+                return;
+            }
+        }
+        if let Err(e) = virtual_desktop::focus_window(hwnd) {
+            warn!("failed to focus app window: {e}");
+        }
+    }
+
+    /// Windows does not always activate a program started by a background process.
+    fn focus_launched_window(&mut self, hwnd: isize, executable: &str) {
+        let Some(pending) = &self.pending_launch_focus else {
+            return;
+        };
+        if pending.until < Instant::now() {
+            self.pending_launch_focus = None;
+            return;
+        }
+        if !matches_executable(&pending.executable, executable) {
+            return;
+        }
+        self.pending_launch_focus = None;
+        if virtual_desktop::foreground_hwnd() != Some(hwnd) {
+            self.show_window(hwnd);
+        }
+    }
+
     fn handle_hotkey(&mut self, action: HotkeyAction) {
+        // The newest request decides what gets the focus.
+        self.pending_launch_focus = None;
         match action {
             HotkeyAction::SwitchWorkspace(ws) => {
                 self.go_to_workspace(ws);
@@ -341,19 +393,11 @@ impl BgwmApp {
 
         if let Some(hwnd) = find_main_window_for_executable(executable) {
             if let Some(workspace) = workspace {
-                match virtual_desktop::move_window_to_workspace(hwnd, workspace) {
-                    Ok(()) => {
-                        if !self.is_on_workspace(workspace) {
-                            self.go_to_workspace(workspace);
-                        } else if let Err(e) = virtual_desktop::focus_window(hwnd) {
-                            warn!("failed to focus launched app window: {e}");
-                        }
-                    }
-                    Err(e) => warn!("failed to move launched app to workspace {workspace}: {e}"),
+                if let Err(e) = virtual_desktop::move_window_to_workspace(hwnd, workspace) {
+                    warn!("failed to move launched app to workspace {workspace}: {e}");
                 }
-            } else if let Err(e) = virtual_desktop::focus_window(hwnd) {
-                warn!("failed to focus launched app window: {e}");
             }
+            self.show_window(hwnd);
             return;
         }
 
@@ -362,7 +406,13 @@ impl BgwmApp {
         }
 
         match launch(executable) {
-            Ok(_) => info!("launched {executable}"),
+            Ok(_) => {
+                info!("launched {executable}");
+                self.pending_launch_focus = Some(PendingLaunchFocus {
+                    executable: executable.to_owned(),
+                    until: Instant::now() + LAUNCH_FOCUS_TIMEOUT,
+                });
+            }
             Err(e) => warn!("failed to launch {executable}: {e}"),
         }
     }
@@ -482,7 +532,11 @@ impl BgwmApp {
     fn handle_desktop_event(&mut self, event: DesktopEvent) {
         if matches!(event, DesktopEvent::DesktopChanged { .. }) {
             self.keep_last_switch();
-            virtual_desktop::on_desktop_changed();
+            let focus = self
+                .last_switch
+                .filter(|s| s.at.elapsed() < SWITCH_GUARD && self.is_on_workspace(s.to))
+                .and_then(|s| s.focus);
+            virtual_desktop::on_desktop_changed(focus);
         }
 
         // Right after sign-in Windows does not know the number of workspaces yet.
@@ -526,6 +580,7 @@ impl BgwmApp {
                 });
             }
             AppWindowEvent::MainWindowShown { hwnd, executable } => {
+                self.focus_launched_window(hwnd, &executable);
                 let Some(pid) = process_id_for_hwnd(hwnd) else {
                     return;
                 };

@@ -46,8 +46,9 @@ pub fn switch_to_workspace_focusing(index: u32, _hwnd: isize) -> Result<(), Virt
     switch_to_workspace(index)
 }
 
-pub fn on_desktop_changed() {
-    focus::restore_focus_after_desktop_change();
+/// `preferred` is activated instead of the last used window.
+pub fn on_desktop_changed(preferred: Option<isize>) {
+    focus::restore_focus_after_desktop_change(preferred);
 }
 
 pub fn focus_window_by_title(title: &str) -> bool {
