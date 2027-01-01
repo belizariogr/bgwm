@@ -278,6 +278,12 @@ impl Tiler {
             .collect()
     }
 
+    /// Whether a tile takes the whole width and the whole height left for tiles on its monitor. There
+    /// is nothing to resize in such a direction.
+    pub fn fills_screen(&self, workspace: u128, hwnd: isize) -> (bool, bool) {
+        fills_screen(&self.slots(workspace), hwnd)
+    }
+
     fn is_enlarged(&self, workspace: u128, hwnd: isize) -> bool {
         self.workspaces
             .get(&workspace)
@@ -726,6 +732,22 @@ impl Tiler {
     }
 }
 
+fn fills_screen(slots: &[Slot], hwnd: isize) -> (bool, bool) {
+    let Some(own) = slots.iter().find(|slot| slot.hwnd == hwnd) else {
+        return (false, false);
+    };
+    // The tiles of a monitor always cover all of it together.
+    slots
+        .iter()
+        .filter(|slot| slot.monitor == own.monitor)
+        .fold((true, true), |(width, height), slot| {
+            (
+                width && own.place.left <= slot.place.left && own.place.right >= slot.place.right,
+                height && own.place.top <= slot.place.top && own.place.bottom >= slot.place.bottom,
+            )
+        })
+}
+
 /// Undoes what would outlive BGWM: floating windows are no longer always in front.
 pub fn release_windows() {
     front::restore_all();
@@ -825,6 +847,34 @@ mod tests {
         // 1 is minimized: it is not among the open ones, but still belongs here.
         update(&mut tiles, |hwnd| hwnd != 2, &[3]);
         assert_eq!(order(&tiles), [1, 3]);
+    }
+
+    #[test]
+    fn only_directions_with_a_neighbor_can_be_resized() {
+        let slot = |hwnd, monitor, left, top, right, bottom| Slot {
+            hwnd,
+            monitor,
+            place: Rect {
+                left,
+                top,
+                right,
+                bottom,
+            },
+        };
+        // One at the left, two stacked at the right, and one alone on another monitor.
+        let slots = [
+            slot(1, 1, 0, 0, 500, 1000),
+            slot(2, 1, 500, 0, 1000, 500),
+            slot(3, 1, 500, 500, 1000, 1000),
+            slot(4, 2, 1000, 0, 3000, 2000),
+        ];
+        assert_eq!(fills_screen(&slots, 1), (false, true));
+        assert_eq!(fills_screen(&slots, 2), (false, false));
+        assert_eq!(fills_screen(&slots, 4), (true, true));
+        // A floating window.
+        assert_eq!(fills_screen(&slots, 9), (false, false));
+        let stacked = [slot(1, 1, 0, 0, 1000, 500), slot(2, 1, 0, 500, 1000, 1000)];
+        assert_eq!(fills_screen(&stacked, 1), (true, false));
     }
 
     fn slot(hwnd: isize, left: i32, top: i32) -> Slot {

@@ -793,7 +793,11 @@ impl BgwmApp {
             AppWindowEvent::MainWindowOpening { hwnd } => self.prepare_window(hwnd),
             AppWindowEvent::WindowDragStarted { hwnd } => {
                 match virtual_desktop::current_workspace_id() {
-                    Ok(workspace) => self.tiler.drag_started(workspace, hwnd),
+                    Ok(workspace) => {
+                        self.tiler.drag_started(workspace, hwnd);
+                        let (width, height) = self.tiler.fills_screen(workspace, hwnd);
+                        crate::hotkeys::keep_size(hwnd, width, height);
+                    }
                     Err(e) => debug!("cannot follow a resize: {e}"),
                 }
             }

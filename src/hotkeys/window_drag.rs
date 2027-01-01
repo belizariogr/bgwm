@@ -35,6 +35,9 @@ const MIN_SIZE: i32 = 64;
 static DRAGGED: AtomicIsize = AtomicIsize::new(0);
 static RELEASED: AtomicBool = AtomicBool::new(false);
 static CANCELED: AtomicBool = AtomicBool::new(false);
+/// Directions in which the window must not be resized.
+static KEEPS_WIDTH: AtomicBool = AtomicBool::new(false);
+static KEEPS_HEIGHT: AtomicBool = AtomicBool::new(false);
 
 pub(super) type OnDrag = Arc<Mutex<dyn Fn(AppWindowEvent) + Send>>;
 
@@ -66,6 +69,14 @@ pub fn is_dragging(hwnd: isize) -> bool {
 /// Windows does not count a button as held if its press was hidden.
 pub fn is_any_dragged() -> bool {
     DRAGGED.load(Ordering::Acquire) != 0
+}
+
+/// For a resize that has just started. A step made before this is corrected by the next one.
+pub fn keep_size(hwnd: isize, width: bool, height: bool) {
+    if is_dragging(hwnd) {
+        KEEPS_WIDTH.store(width, Ordering::Release);
+        KEEPS_HEIGHT.store(height, Ordering::Release);
+    }
 }
 
 /// Puts the window back. Returns false if none is being dragged.
@@ -182,6 +193,8 @@ fn on_press(action: Action, cursor: POINT, time: u32) -> bool {
     let hwnd = window.0 as isize;
     RELEASED.store(false, Ordering::Release);
     CANCELED.store(false, Ordering::Release);
+    KEEPS_WIDTH.store(false, Ordering::Release);
+    KEEPS_HEIGHT.store(false, Ordering::Release);
     DRAGGED.store(hwnd, Ordering::Release);
     let spawned = std::thread::Builder::new()
         .name("window-drag".into())
@@ -228,7 +241,15 @@ fn follow(action: Action, hwnd: isize, start: POINT, changed: impl Fn()) {
         if unsafe { GetCursorPos(&mut cursor) }.is_err() {
             return;
         }
-        let offset = (cursor.x - start.x, cursor.y - start.y);
+        let mut offset = (cursor.x - start.x, cursor.y - start.y);
+        if action == Action::Resize {
+            if KEEPS_WIDTH.load(Ordering::Acquire) {
+                offset.0 = 0;
+            }
+            if KEEPS_HEIGHT.load(Ordering::Acquire) {
+                offset.1 = 0;
+            }
+        }
         if origin.is_none() && offset.0.abs().max(offset.1.abs()) >= THRESHOLD {
             // SAFETY: no preconditions. The calls below would wait for it.
             if unsafe { IsHungAppWindow(window) }.as_bool() {

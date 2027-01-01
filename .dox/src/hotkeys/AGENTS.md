@@ -68,6 +68,8 @@ working for everything else.
   in full screen are left alone, for games.
 - **The right button resizes instead** (user), always the right and the bottom edge, wherever the mouse is. In
   a tile without a neighbor on that side the change is undone at the end, as with the mouse on the edge.
+- **A tile that takes the whole width or height is not resized in that direction** (user). The tiler tells
+  it when the drag starts (`keep_size`).
 - **BGWM moves the window itself, on a thread of its own.** The move of Windows needs the click that the
   program must not get. It sends the same events as a normal drag, so tiles swap and divide as usual.
 - **A Win key that was silent for 10 seconds does not count as held** for the mouse, or a missed release
