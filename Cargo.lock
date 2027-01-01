@@ -542,7 +542,7 @@ dependencies = [
 
 [[package]]
 name = "bgwm"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "ab_glyph",
  "crossbeam-channel",
@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "bgwm-explorer-hook"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "windows",
 ]
