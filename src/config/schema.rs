@@ -87,6 +87,34 @@ impl Default for TilingSpacing {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ActiveWindowSettings {
+    /// Draws a border around the window that has the focus.
+    pub border: bool,
+    /// Red, green and blue.
+    pub border_color: [u8; 3],
+    /// In pixels.
+    pub border_width: u32,
+    /// Activates the window that the mouse enters.
+    pub focus_follows_mouse: bool,
+}
+
+impl ActiveWindowSettings {
+    pub const MAX_BORDER_WIDTH: u32 = 20;
+}
+
+impl Default for ActiveWindowSettings {
+    fn default() -> Self {
+        Self {
+            border: false,
+            border_color: [0x00, 0x78, 0xD4],
+            border_width: 3,
+            focus_follows_mouse: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     pub version: u32,
@@ -124,6 +152,8 @@ pub struct Config {
     /// Dragging a window from anywhere while Win is held moves it.
     #[serde(default)]
     pub drag_with_win: bool,
+    #[serde(default)]
+    pub active_window: ActiveWindowSettings,
     /// Loads a small library into Explorer that stops the pop-up with the workspace name.
     #[serde(default)]
     pub hide_switch_popup: bool,
@@ -159,6 +189,7 @@ impl Default for Config {
             startup: StartupSettings::default(),
             auto_update: default_auto_update(),
             drag_with_win: false,
+            active_window: ActiveWindowSettings::default(),
             hide_switch_popup: false,
         }
     }
@@ -288,6 +319,14 @@ impl Config {
             return Err(ConfigError::Validation(format!(
                 "tiling spacing must be at most {} pixels",
                 TilingSpacing::MAX
+            )));
+        }
+
+        let width = self.active_window.border_width;
+        if !(1..=ActiveWindowSettings::MAX_BORDER_WIDTH).contains(&width) {
+            return Err(ConfigError::Validation(format!(
+                "the border of the active window must have 1 to {} pixels",
+                ActiveWindowSettings::MAX_BORDER_WIDTH
             )));
         }
 
@@ -663,8 +702,26 @@ mod tests {
         assert_eq!(config.settings_window, SettingsWindow::default());
         assert_eq!(config.startup, StartupSettings::default());
         assert!(!config.drag_with_win);
+        assert_eq!(config.active_window, ActiveWindowSettings::default());
         assert_eq!(config.workspace_layout(1), WorkspaceLayout::Tiled);
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn active_window_round_trip_and_validation() {
+        let mut config = Config::default();
+        config.active_window.border = true;
+        config.active_window.border_color = [255, 128, 0];
+        let json = serde_json::to_string(&config).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
+        for (width, is_valid) in [(0, false), (1, true), (20, true), (21, false)] {
+            config.active_window.border_width = width;
+            assert_eq!(config.validate().is_ok(), is_valid, "{width}");
+        }
+        // A file with only some of the fields.
+        let partial: ActiveWindowSettings = serde_json::from_str(r#"{"border":true}"#).unwrap();
+        assert!(partial.border);
+        assert_eq!(partial.border_width, 3);
     }
 
     #[test]

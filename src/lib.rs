@@ -4,6 +4,7 @@ pub mod hotkeys;
 pub mod virtual_desktop;
 pub mod window_tracking;
 
+mod active_window;
 mod app;
 mod logging;
 mod process_job;

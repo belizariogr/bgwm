@@ -167,6 +167,7 @@ Each step is committed and tested by the user before the next one starts. Detail
 - [x] Step 6: floating windows always in front of tiled ones, even without the focus
 - [x] Step 7: hotkeys to grow and shrink windows
 - [x] Step 8: hotkeys to select the window to the left, right, above or below
+- [x] Border around the active window, with color and width, and focus that follows the mouse
 
 ---
 
@@ -181,6 +182,7 @@ bgwm/
 │   ├── virtual_desktop/     # COM/API wrapper, switch, move, events
 │   ├── window_tracking/     # Focus, WinEvent, executable resolution
 │   ├── tiling/              # Layout of tiled workspaces
+│   ├── active_window/       # Border around the active window, focus that follows the mouse
 │   ├── tray/                # Icon, menu, workspace badge
 │   └── settings/            # UI (e.g. egui, slint, or native Win32)
 ├── explorer_hook/           # Library loaded into Explorer to stop the workspace name pop-up

@@ -1,8 +1,8 @@
 mod schema;
 
 pub use schema::{
-    is_executable_full_path, matches_executable, AppRule, Config, ConfigError, SettingsWindow,
-    StartupSettings, TilingSpacing, WorkspaceLayout,
+    is_executable_full_path, matches_executable, ActiveWindowSettings, AppRule, Config,
+    ConfigError, SettingsWindow, StartupSettings, TilingSpacing, WorkspaceLayout,
 };
 
 use std::fs;

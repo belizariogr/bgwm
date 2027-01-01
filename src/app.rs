@@ -11,7 +11,8 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::window::WindowId;
 use winvd::DesktopEvent;
 
-use crate::config::{self, matches_executable, Config, WorkspaceLayout};
+use crate::active_window::ActiveWindow;
+use crate::config::{self, matches_executable, ActiveWindowSettings, Config, WorkspaceLayout};
 use crate::hotkeys::{HotkeyAction, HotkeyBindings, HotkeyEngine, HotkeyEvent, WindowCommand};
 use crate::process_job::ChildProcessJob;
 use crate::settings;
@@ -125,6 +126,8 @@ pub struct BgwmApp {
     last_switch: Option<HotkeySwitch>,
     pending_launch_focus: Option<PendingLaunchFocus>,
     popup_blocker: Option<SwitchPopupBlocker>,
+    /// With the settings it was started with. `None` while both features are off.
+    active_window: Option<(ActiveWindowSettings, ActiveWindow)>,
     tiler: Tiler,
     tiling_due: Option<Instant>,
     /// When the neighbors of a window that is being resized follow it.
@@ -159,6 +162,7 @@ impl BgwmApp {
             last_switch: None,
             pending_launch_focus: None,
             popup_blocker: None,
+            active_window: None,
             tiler: Tiler::default(),
             tiling_due: None,
             drag_due: None,
@@ -218,6 +222,7 @@ impl BgwmApp {
         self.apply_tiling_settings();
         self.last_config_mtime = settings::config_mtime();
         self.apply_popup_setting();
+        self.apply_active_window_settings();
         self.sync_startup_registration();
 
         match ChildProcessJob::new() {
@@ -960,6 +965,7 @@ impl BgwmApp {
     fn shutdown(&mut self) {
         tiling::release_windows();
         self.popup_blocker = None;
+        self.active_window = None;
         if let Some(job) = self.child_job.as_ref() {
             job.terminate_all();
         }
@@ -985,6 +991,7 @@ impl BgwmApp {
                 self.reload_hotkeys();
                 self.refresh_tray_icon();
                 self.apply_popup_setting();
+                self.apply_active_window_settings();
                 self.apply_tiling_settings();
                 if let Err(e) = crate::startup::apply(&startup) {
                     warn!("startup registration sync failed: {e}");
@@ -994,6 +1001,29 @@ impl BgwmApp {
                 info!("config reloaded after settings save");
             }
             Err(e) => warn!("config reload failed: {e}"),
+        }
+    }
+
+    fn apply_active_window_settings(&mut self) {
+        let wanted = self
+            .config
+            .lock()
+            .expect("config poisoned")
+            .active_window
+            .clone();
+        if self
+            .active_window
+            .as_ref()
+            .is_some_and(|(current, _)| *current == wanted)
+        {
+            return;
+        }
+        self.active_window = None;
+        if wanted.border || wanted.focus_follows_mouse {
+            match ActiveWindow::start(wanted.clone()) {
+                Ok(active) => self.active_window = Some((wanted, active)),
+                Err(e) => warn!("failed to follow the active window: {e}"),
+            }
         }
     }
 

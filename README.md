@@ -13,6 +13,7 @@ A fast, Windows-only desktop utility written in **Rust** for virtual desktop (wo
 - **Move window hotkeys** — Send the focused window to a workspace and switch to it (default: `Win+Shift+1..9`).
 - **Move windows from anywhere** — Hold `Win` and drag a window by any part of it (**Settings > General**, off by default).
 - **Tiled workspaces** — Windows share the screen automatically in a Fibonacci layout. Choose per workspace whether they float instead (**Settings > Tiling**). For programs you choose, only the first window of each process is tiled. The space around and between windows is configurable.
+- **Active window** — Optional border with your color and width, and optional activation of the window that the mouse enters (**Settings > General**).
 - **No workspace pop-up** (optional) — Hides the Windows 11 pop-up with the workspace name on each switch.
 - **Automatic updates** — On launch BGWM checks GitHub releases; if a newer version exists it offers to download and run the installer. Declining a version stops prompts until the next release, and prompts are throttled to at most once every two days.
 

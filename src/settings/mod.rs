@@ -4,8 +4,8 @@ use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 
 use crate::config::{
-    is_executable_full_path, AppRule, Config, ConfigError, SettingsWindow, TilingSpacing,
-    WorkspaceLayout,
+    is_executable_full_path, ActiveWindowSettings, AppRule, Config, ConfigError, SettingsWindow,
+    TilingSpacing, WorkspaceLayout,
 };
 use crate::hotkeys::{hotkey_help_sections, WindowCommand};
 use crate::process_job::ChildProcessJob;
@@ -336,6 +336,8 @@ impl SettingsApp {
             );
         });
 
+        self.draw_active_window(ui);
+
         section_card(ui, "Updates", "", |ui| {
             let mut auto_update = self.config.auto_update;
             if ui
@@ -351,6 +353,46 @@ impl SettingsApp {
                 self.status = Some("Checking for updates…".into());
                 self.error = None;
             }
+        });
+    }
+
+    fn draw_active_window(&mut self, ui: &mut egui::Ui) {
+        let settings = &mut self.config.active_window;
+        section_card(ui, "Active window", "", |ui| {
+            ui.checkbox(
+                &mut settings.border,
+                "Show a border around the active window",
+            );
+            ui.add_enabled_ui(settings.border, |ui| {
+                egui::Grid::new("active_border_grid")
+                    .num_columns(2)
+                    .min_col_width(HOTKEY_WORKSPACE_WIDTH)
+                    .min_row_height(GRID_ROW_HEIGHT)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Color").color(Color32::WHITE));
+                        ui.color_edit_button_srgb(&mut settings.border_color);
+                        ui.end_row();
+                        ui.label(RichText::new("Width").color(Color32::WHITE));
+                        ui.add(
+                            egui::Slider::new(
+                                &mut settings.border_width,
+                                1..=ActiveWindowSettings::MAX_BORDER_WIDTH,
+                            )
+                            .suffix(" px"),
+                        );
+                        ui.end_row();
+                    });
+            });
+            ui.add_space(6.0);
+            ui.checkbox(
+                &mut settings.focus_follows_mouse,
+                "Activate the window that the mouse enters",
+            );
+            ui.label(
+                RichText::new("Not while a mouse button is held, a menu is open or a window is in full screen.")
+                    .small()
+                    .color(TEXT_MUTED),
+            );
         });
     }
 

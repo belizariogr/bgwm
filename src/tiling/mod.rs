@@ -16,8 +16,9 @@ use crate::virtual_desktop;
 use crate::window_tracking::{enumerate_main_windows, is_window_valid, MainWindowInfo};
 use first_windows::FirstWindows;
 use highlight::Highlight;
-pub use layout::Side;
-use layout::{is_move, neighbor, Direction, Layout, Rect, Screen};
+use layout::{is_move, neighbor, Direction, Layout, Screen};
+pub use layout::{Rect, Side};
+pub use window::{is_maximized, is_shown, monitor, visible_bounds, work_area};
 
 /// Some programs restore their last position, maximized or not, shortly after opening. A
 /// window maximized later was maximized by the user and is left alone.

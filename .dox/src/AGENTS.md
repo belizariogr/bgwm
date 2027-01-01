@@ -66,6 +66,7 @@ settings window, which is the same executable started with `--settings`.
 | `src/virtual_desktop/` | [`.dox/src/virtual_desktop/AGENTS.md`](virtual_desktop/AGENTS.md) | Workspaces, focus, pop-up blocker |
 | `src/window_tracking/` | [`.dox/src/window_tracking/AGENTS.md`](window_tracking/AGENTS.md) | What a main window is, window events |
 | `src/tiling/` | [`.dox/src/tiling/AGENTS.md`](tiling/AGENTS.md) | Layout of tiled workspaces |
+| `src/active_window/` | [`.dox/src/active_window/AGENTS.md`](active_window/AGENTS.md) | Border and focus that follows the mouse |
 | `src/tray/` | [`.dox/src/tray/AGENTS.md`](tray/AGENTS.md) | Tray icon and menu |
 | `src/settings/` | [`.dox/src/settings/AGENTS.md`](settings/AGENTS.md) | Settings window |
 | `src/startup/` | [`.dox/src/startup/AGENTS.md`](startup/AGENTS.md) | Start with Windows, administrator task |

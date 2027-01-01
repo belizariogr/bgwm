@@ -50,6 +50,14 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Still works after signing in again and after Explorer restarts.
 - [ ] Explorer ended with exit code `0xC0000005`: the option turns itself off.
 
+## Active window (Settings > General)
+
+- [ ] Turn on the border and choose color and width: it follows the focus, movements and resizes, and the corners are smooth. Changes apply after saving.
+- [ ] Maximized: the border is inside the screen and does not cover the taskbar. Full screen, minimized, Start menu open: no border.
+- [ ] A floating window in front of the active tile also covers the border of the tile.
+- [ ] Turn on activation by mouse: entering a window activates it, passing over it quickly does not. After `Win+arrow` the focus stays until the mouse enters another window.
+- [ ] Nothing is activated while dragging, with a context menu or the Start menu open, or from a game in full screen.
+
 ## Tiling (Settings > Tiling)
 
 - [ ] Without `config.json`, and in a new workspace: windows are tiled.
