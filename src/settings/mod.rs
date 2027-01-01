@@ -7,7 +7,7 @@ use crate::config::{
     is_executable_full_path, AppRule, Config, ConfigError, SettingsWindow, TilingSpacing,
     WorkspaceLayout,
 };
-use crate::hotkeys::hotkey_help_sections;
+use crate::hotkeys::{hotkey_help_sections, WindowCommand};
 use crate::process_job::ChildProcessJob;
 use crate::virtual_desktop::{self, WORKSPACE_INDEX_BASE};
 use windows::core::PCWSTR;
@@ -167,7 +167,10 @@ impl eframe::App for SettingsApp {
                             .inner_margin(Margin::symmetric(24, 20))
                             .show(ui, |ui| match self.active_tab {
                                 SettingsTab::General => self.draw_general_tab(ui),
-                                SettingsTab::Hotkeys => self.draw_hotkeys_tab(ui),
+                                SettingsTab::Hotkeys => {
+                                    self.draw_hotkeys_tab(ui);
+                                    self.draw_window_hotkeys(ui);
+                                }
                                 SettingsTab::Tiling => {
                                     self.draw_tiling_tab(ui);
                                     self.draw_tiling_spacing(ui);
@@ -547,6 +550,47 @@ impl SettingsApp {
                 }
             }
         }
+    }
+
+    fn draw_window_hotkeys(&mut self, ui: &mut egui::Ui) {
+        section_card(
+            ui,
+            "Window hotkeys",
+            "For the focused window, in tiled workspaces. Leave one empty to turn it off.",
+            |ui| {
+                let spacing = ui.spacing().item_spacing.x;
+                let width = hotkey_binding_width(ui.available_width(), spacing);
+                egui::Grid::new("window_hotkeys_grid")
+                    .num_columns(2)
+                    .min_row_height(GRID_ROW_HEIGHT)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for command in WindowCommand::ALL {
+                            ui.label(RichText::new(command.label()).color(Color32::WHITE));
+                            let binding = self
+                                .config
+                                .window_hotkeys
+                                .get(command.key())
+                                .cloned()
+                                .unwrap_or_default();
+                            let hint = format!("e.g. {}", command.default_hotkey());
+                            hotkey_binding_field(
+                                ui,
+                                width,
+                                GRID_ROW_HEIGHT,
+                                binding,
+                                &hint,
+                                |text| {
+                                    self.config
+                                        .window_hotkeys
+                                        .insert(command.key().into(), text);
+                                },
+                            );
+                            ui.end_row();
+                        }
+                    });
+            },
+        );
     }
 
     fn draw_tiling_tab(&mut self, ui: &mut egui::Ui) {

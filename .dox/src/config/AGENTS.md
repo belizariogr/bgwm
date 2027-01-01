@@ -30,6 +30,10 @@ What the user can configure, and how it is validated and stored.
   programs with the same name can have different rules. A name alone matches any folder.
 - **A rule may have only a hotkey or only a workspace**, but not neither.
 
+- **Defaults of new window hotkeys are added when the file is loaded, unless the user already has that
+  hotkey for something else.** It would fail the duplicate check, and the file would not load. An
+  empty one was turned off and stays so.
+
 ## Work Guidance
 
 - Add a round-trip or validation test with every new field.

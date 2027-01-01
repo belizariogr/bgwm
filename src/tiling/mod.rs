@@ -136,6 +136,10 @@ pub struct Tiler {
     /// Windows that Windows does not let BGWM move.
     refused: HashSet<isize>,
     first_windows: FirstWindows,
+    /// Windows that the user switched, and whether they float. Until they are closed.
+    chosen: HashMap<isize, bool>,
+    /// Where windows were when the user switched them to tiled.
+    floating_bounds: HashMap<isize, Rect>,
     /// When each window appeared. Only recent ones.
     appeared: HashMap<isize, Instant>,
     work_areas: Vec<Rect>,
@@ -162,6 +166,8 @@ impl Tiler {
         self.refused.remove(&hwnd);
         self.appeared.remove(&hwnd);
         self.first_windows.remove(hwnd);
+        self.chosen.remove(&hwnd);
+        self.floating_bounds.remove(&hwnd);
         self.dropped.remove(&hwnd);
         self.requested.remove(&hwnd);
         self.drag.take_if(|drag| drag.hwnd == hwnd);
@@ -170,6 +176,40 @@ impl Tiler {
             tiles.retain(|tile| tile.hwnd != hwnd);
         }
         tracked
+    }
+
+    /// Switches a window of the current workspace between floating and tiled. The others follow the
+    /// next time the windows are arranged.
+    pub fn toggle_floating(&mut self, workspace: u128, hwnd: isize) {
+        if self.drag.as_ref().is_some_and(|drag| drag.hwnd == hwnd) {
+            return;
+        }
+        let is_tiled = self
+            .workspaces
+            .get(&workspace)
+            .is_some_and(|tiles| tiles.iter().any(|tile| tile.hwnd == hwnd));
+        if !is_tiled && !window::is_resizable(hwnd) {
+            return;
+        }
+        self.chosen.insert(hwnd, is_tiled);
+        if !is_tiled {
+            if let Some(bounds) =
+                window::visible_bounds(hwnd).filter(|_| !window::is_maximized(hwnd))
+            {
+                self.floating_bounds.insert(hwnd, bounds);
+            }
+        } else if !self.is_enlarged(workspace, hwnd) {
+            let Some(screen) = window::work_area(window::monitor(hwnd)) else {
+                return;
+            };
+            let bounds = self
+                .floating_bounds
+                .get(&hwnd)
+                .copied()
+                .filter(|bounds| bounds.overlaps(&screen))
+                .unwrap_or_else(|| screen.center());
+            self.place(hwnd, bounds);
+        }
     }
 
     /// Takes effect the next time the windows are arranged.
@@ -550,8 +590,10 @@ impl Tiler {
         self.find_first_windows(&open);
 
         let (appeared, first_windows) = (&self.appeared, &self.first_windows);
+        let chosen = &self.chosen;
         let belongs = |hwnd| {
-            !first_windows.is_later(hwnd)
+            let floats = chosen.get(&hwnd).copied();
+            !floats.unwrap_or_else(|| first_windows.is_later(hwnd))
                 && belongs_to_current_workspace(hwnd, appeared.contains_key(&hwnd))
         };
         let tiles = self.workspaces.entry(workspace).or_default();

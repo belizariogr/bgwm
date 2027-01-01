@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use thiserror::Error;
 
-use crate::hotkeys::Hotkey;
+use crate::hotkeys::{Hotkey, WindowCommand};
 
 pub const CONFIG_VERSION: u32 = 1;
 
@@ -94,6 +94,9 @@ pub struct Config {
     pub switch_hotkeys: HashMap<String, String>,
     /// 1-based workspace index → hotkey string.
     pub move_hotkeys: HashMap<String, String>,
+    /// `WindowCommand::key` → hotkey string. Empty turns it off.
+    #[serde(default)]
+    pub window_hotkeys: HashMap<String, String>,
     /// 1-based workspace index → icon spec (`"<style>:<name>"`) shown in the tray.
     /// Missing/empty means the workspace number is rendered instead.
     #[serde(default)]
@@ -136,6 +139,10 @@ impl Default for Config {
             version: CONFIG_VERSION,
             switch_hotkeys,
             move_hotkeys,
+            window_hotkeys: WindowCommand::ALL
+                .iter()
+                .map(|command| (command.key().into(), command.default_hotkey().into()))
+                .collect(),
             workspace_icons: HashMap::new(),
             workspace_layouts: HashMap::new(),
             first_window_only: Vec::new(),
@@ -199,6 +206,16 @@ impl Config {
             if seen.contains(&hotkey) {
                 return Err(ConfigError::Validation(format!(
                     "duplicate hotkey binding: {binding}"
+                )));
+            }
+            seen.push(hotkey);
+        }
+
+        for (command, hotkey) in self.window_bindings()? {
+            if seen.contains(&hotkey) {
+                return Err(ConfigError::Validation(format!(
+                    "duplicate hotkey binding: {}",
+                    self.window_hotkey(command)
                 )));
             }
             seen.push(hotkey);
@@ -311,6 +328,54 @@ impl Config {
         }
         out.sort_by_key(|(ws, _)| *ws);
         Ok(out)
+    }
+
+    /// For files written before a command existed. Its default is left out if the user already has
+    /// that hotkey for something else.
+    pub fn add_missing_window_hotkeys(&mut self) {
+        for command in WindowCommand::ALL {
+            if self.window_hotkeys.contains_key(command.key()) {
+                continue;
+            }
+            let default = Hotkey::parse(command.default_hotkey()).ok();
+            let is_used = self
+                .switch_hotkeys
+                .values()
+                .chain(self.move_hotkeys.values())
+                .chain(self.window_hotkeys.values())
+                .chain(self.app_rules.iter().map(|rule| &rule.launch_hotkey))
+                .any(|used| Hotkey::parse(used).ok() == default);
+            let hotkey = if is_used {
+                ""
+            } else {
+                command.default_hotkey()
+            };
+            self.window_hotkeys
+                .insert(command.key().into(), hotkey.into());
+        }
+    }
+
+    /// Empty if it is turned off.
+    pub fn window_hotkey(&self, command: WindowCommand) -> &str {
+        self.window_hotkeys
+            .get(command.key())
+            .map_or("", |hotkey| hotkey.trim())
+    }
+
+    pub fn window_bindings(&self) -> Result<Vec<(WindowCommand, Hotkey)>, ConfigError> {
+        WindowCommand::ALL
+            .into_iter()
+            .filter(|command| !self.window_hotkey(*command).is_empty())
+            .map(|command| {
+                let hotkey = Hotkey::parse(self.window_hotkey(command)).map_err(|e| {
+                    ConfigError::Validation(format!(
+                        "invalid hotkey for \"{}\": {e}",
+                        command.label()
+                    ))
+                })?;
+                Ok((command, hotkey))
+            })
+            .collect()
     }
 
     /// Icon spec (`"<style>:<name>"`) configured for a 1-based workspace, if any.
@@ -432,6 +497,42 @@ mod tests {
         let mut config = Config::default();
         config.move_hotkeys.insert("1".into(), "Win+1".into());
         assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn old_files_get_the_default_window_hotkeys_unless_taken() {
+        let command = WindowCommand::ToggleFloating;
+        let mut config = Config::default();
+        config.window_hotkeys.clear();
+        config.add_missing_window_hotkeys();
+        assert_eq!(config, Config::default());
+
+        config.window_hotkeys.clear();
+        config
+            .switch_hotkeys
+            .insert("1".into(), "shift+win+f".into());
+        config.add_missing_window_hotkeys();
+        assert_eq!(config.window_hotkey(command), "");
+        config.validate().unwrap();
+
+        // Turned off by the user.
+        let mut config = Config::default();
+        config
+            .window_hotkeys
+            .insert(command.key().into(), "".into());
+        config.add_missing_window_hotkeys();
+        assert!(config.window_bindings().unwrap().is_empty());
+    }
+
+    #[test]
+    fn window_hotkeys_are_validated() {
+        let mut config = Config::default();
+        for wrong in ["Win+1", "nonsense+"] {
+            config
+                .window_hotkeys
+                .insert("toggle_floating".into(), wrong.into());
+            assert!(config.validate().is_err());
+        }
     }
 
     #[test]

@@ -35,7 +35,8 @@ pub fn load() -> Result<Config, ConfigError> {
         path: path.clone(),
         source: e,
     })?;
-    let config: Config = serde_json::from_str(&data)?;
+    let mut config: Config = serde_json::from_str(&data)?;
+    config.add_missing_window_hotkeys();
     config.validate()?;
     Ok(config)
 }
@@ -76,7 +77,8 @@ pub fn load_from_path(path: &Path) -> Result<Config, ConfigError> {
         path: path.to_path_buf(),
         source: e,
     })?;
-    let config: Config = serde_json::from_str(&data)?;
+    let mut config: Config = serde_json::from_str(&data)?;
+    config.add_missing_window_hotkeys();
     config.validate()?;
     Ok(config)
 }

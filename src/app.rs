@@ -12,7 +12,7 @@ use winit::window::WindowId;
 use winvd::DesktopEvent;
 
 use crate::config::{self, matches_executable, Config, WorkspaceLayout};
-use crate::hotkeys::{HotkeyAction, HotkeyBindings, HotkeyEngine, HotkeyEvent};
+use crate::hotkeys::{HotkeyAction, HotkeyBindings, HotkeyEngine, HotkeyEvent, WindowCommand};
 use crate::process_job::ChildProcessJob;
 use crate::settings;
 use crate::tiling::{self, Tiler};
@@ -230,6 +230,7 @@ impl BgwmApp {
         let switch = config.switch_bindings().unwrap_or_default();
         let move_window = config.move_bindings().unwrap_or_default();
         let launch = config.launch_bindings().unwrap_or_default();
+        let window = config.window_bindings().unwrap_or_default();
 
         let switch = switch
             .into_iter()
@@ -240,7 +241,14 @@ impl BgwmApp {
         let launch = launch
             .into_iter()
             .map(|(exe, hotkey)| (hotkey, HotkeyAction::LaunchExecutable(exe)));
-        switch.chain(move_window).chain(launch).collect()
+        let window = window
+            .into_iter()
+            .map(|(command, hotkey)| (hotkey, HotkeyAction::Window(command)));
+        switch
+            .chain(move_window)
+            .chain(launch)
+            .chain(window)
+            .collect()
     }
 
     fn start_hotkeys(&mut self) {
@@ -505,7 +513,29 @@ impl BgwmApp {
             HotkeyAction::LaunchExecutable(executable) => {
                 self.launch_or_focus_executable(&executable);
             }
+            HotkeyAction::Window(command) => self.run_window_command(command),
         }
+    }
+
+    fn run_window_command(&mut self, command: WindowCommand) {
+        let Some(hwnd) = virtual_desktop::foreground_hwnd() else {
+            return;
+        };
+        // Asks Windows, as `current_workspace` may lag behind.
+        let current = virtual_desktop::current_workspace_index()
+            .and_then(|index| Ok((index, virtual_desktop::current_workspace_id()?)));
+        let workspace = match current {
+            Ok((index, id)) if self.is_tiled(index) => id,
+            Ok(_) => return,
+            Err(e) => {
+                warn!("window hotkey failed: {e}");
+                return;
+            }
+        };
+        match command {
+            WindowCommand::ToggleFloating => self.tiler.toggle_floating(workspace, hwnd),
+        }
+        self.schedule_tiling_now();
     }
 
     fn launch_or_focus_executable(&mut self, executable: &str) {

@@ -48,7 +48,7 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   end when the workspace becomes floating, and are not saved to disk.
 - **Neighbors follow at most every 15 ms**, or slow programs would fall behind the mouse.
 - **Dropping a window onto another swaps the two** (user), chosen by the mouse position, as the window
-  itself may cover several. Sizes belong to the places, so each takes the size of the other.
+  itself may cover several.
 - **The swap already happens during the drag, and a border shows the slot where the window will go**
   (user). Places are fixed when the drag starts, and each step starts from the original layout, so
   passing over other windows leaves no trace. While a window is being moved
@@ -95,6 +95,11 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - **The first window stays the first while minimized, hidden in the tray or on another workspace**,
   and later ones float until closed, even if the first closes before. Windows already open when BGWM
   starts have no known order, so the largest counts as the first.
+- **A hotkey switches the focused window between floating and tiled** (user). The choice lasts until the
+  window closes, on every workspace, and wins over the list above.
+- **A tile that starts to float goes to the middle of its monitor, with two thirds of each side**, or
+  back to where it floated before. Left in its tile it would look as if nothing happened, above all
+  when alone. Its original size is not known, as windows are placed before they are visible.
 - **A window with a pending app rule waits**, so it is not tiled in a workspace it is about to leave.
 - **Windows that run as administrator float if BGWM does not run as one.** Windows refuses to move
   them, and a tile for them would be a hole. Starting BGWM with Windows solves it.

@@ -28,6 +28,24 @@ impl Rect {
         }
     }
 
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.left < other.right
+            && other.left < self.right
+            && self.top < other.bottom
+            && other.top < self.bottom
+    }
+
+    /// Two thirds of the width and of the height, in the middle.
+    pub fn center(&self) -> Self {
+        let (x, y) = ((self.right - self.left) / 6, (self.bottom - self.top) / 6);
+        Self {
+            left: self.left + x,
+            top: self.top + y,
+            right: self.right - x,
+            bottom: self.bottom - y,
+        }
+    }
+
     /// Start and end in one direction.
     fn range(&self, direction: Direction) -> (i32, i32) {
         match direction {
@@ -649,6 +667,14 @@ mod tests {
             [(2, rect(0, 0, 800, 800)), (3, rect(800, 0, 1600, 800))]
         );
         assert_eq!(rects(&two, &plain())[0], rect(0, 0, 800, 400));
+    }
+
+    #[test]
+    fn center_and_overlap() {
+        let screen = rect(-600, 0, 0, 300);
+        assert_eq!(screen.center(), rect(-500, 50, -100, 250));
+        assert!(screen.overlaps(&rect(-10, 290, 50, 400)));
+        assert!(!screen.overlaps(&rect(0, 0, 50, 50)));
     }
 
     #[test]

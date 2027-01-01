@@ -4,13 +4,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Hotkey, Modifiers};
+use super::{Hotkey, Modifiers, WindowCommand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyAction {
     SwitchWorkspace(u32),
     MoveWindowToWorkspace(u32),
     LaunchExecutable(String),
+    Window(WindowCommand),
 }
 
 pub(super) type KeyCombo = (Modifiers, u16);

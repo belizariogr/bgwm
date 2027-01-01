@@ -67,6 +67,7 @@ Default bindings:
 | ---------------------------------- | ------------------ |
 | Switch to workspace N              | `Win+N` (N = 1..9) |
 | Move focused window to workspace N | `Win+Shift+N`      |
+| Switch window between floating and tiled (tiled workspaces) | `Win+Shift+F` |
 
 
 Example config fragment:

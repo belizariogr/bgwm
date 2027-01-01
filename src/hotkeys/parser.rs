@@ -29,7 +29,7 @@ impl Modifiers {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Hotkey {
     pub modifiers: Modifiers,
     #[serde(with = "vk_serde")]
@@ -73,6 +73,15 @@ impl fmt::Display for Hotkey {
         write!(f, "{}", self.display)
     }
 }
+
+/// However it is written: `win+f` is the same hotkey as `Win+F`.
+impl PartialEq for Hotkey {
+    fn eq(&self, other: &Self) -> bool {
+        self.modifiers == other.modifiers && self.key == other.key
+    }
+}
+
+impl Eq for Hotkey {}
 
 impl Hotkey {
     pub fn parse(input: &str) -> Result<Self, HotkeyParseError> {

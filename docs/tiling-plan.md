@@ -16,7 +16,7 @@ a release.
 
 ## State
 
-Steps 1 to 3 are done; step 1 is in `main` and approved by the user. Step 1: floating or tiled per
+Steps 1 to 4 are done; step 1 is in `main` and approved by the user. Step 1: floating or tiled per
 workspace, Fibonacci layout, windows placed before they are visible. Step 2: outer and inner spacing.
 Then resizing and swapping with the mouse.
 
@@ -37,20 +37,11 @@ user rejected that flicker.
 
 "Required" comes from the user. "Suggested" is open: decide, and record it in DOX.
 
-### Step 4: hotkey list, and floating or tiled per window
-
-- Required: a list of window hotkeys that come with defaults and can be changed. Steps 5 and 7 add to
-  it. The first one switches the focused window between floating and tiled.
-- Suggested: one config map from action to hotkey, included in the duplicate check of
-  `Config::validate`. Old config files must still load: a new default must not clash with a hotkey the
-  user already has. Keep the choice per window in `Tiler`, until the window closes. It wins
-  over the "Tile only the first window" list (`first_windows.rs`).
-- The parser has no `+`, `-` or other punctuation keys yet (`token_to_vk` in `src/hotkeys/parser.rs`).
-
 ### Step 5: move with hotkeys
 
 - Required: hotkeys that move the focused window to another place in the layout, and one that flips its
   split between side by side and stacked (`Layout::divide`).
+- New hotkeys go in `src/hotkeys/commands.rs`; config, settings and registration follow from it.
 - Suggested: one per direction, swapping with the nearest tile on that side of the same monitor
   (`Layout::swap`). Keep the search for
   the neighbor pure, in `layout.rs`.
@@ -68,6 +59,7 @@ user rejected that flicker.
 ### Step 7: resize with hotkeys
 
 - Required: hotkeys to grow and shrink windows.
+- The parser has no `+`, `-` or other punctuation keys yet (`token_to_vk` in `src/hotkeys/parser.rs`).
 - Each split already has a share that resizing with the mouse changes (`Layout::resize`).
 - Suggested: reuse `Layout::resize`, moving the edge that the window shares with a neighbor.
 

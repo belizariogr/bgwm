@@ -10,6 +10,8 @@ working for everything else.
 - `hook.rs`: low-level keyboard hook; the pure logic is in `Keys`.
 - `engine.rs`: the hotkey thread, which joins the hook and `RegisterHotKey`.
 - `registry.rs`: which combos to register, and `HotkeyAction`. Pure, tested with a fake Windows.
+- `commands.rs`: `WindowCommand`, the list of window hotkeys with name and default. A new one only needs
+  an entry there and its action in `src/app.rs`.
 - `win_key.rs`: gives Windows back what belongs to it.
 - `explorer_keys.rs`: Explorer's `DisabledHotkeys` setting.
 - `foreground.rs`: focus changes, for the hook and the log.
