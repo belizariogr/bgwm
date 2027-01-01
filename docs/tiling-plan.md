@@ -16,8 +16,8 @@ a release.
 
 ## State
 
-Branch `t3/tiling-workspace-manager`. Step 1 is done and approved by the user: floating or tiled per
-workspace, Fibonacci layout, windows placed before they are visible.
+Steps 1 and 2 are done; step 1 is in `main` and approved by the user. Step 1: floating or tiled per
+workspace, Fibonacci layout, windows placed before they are visible. Step 2: outer and inner spacing.
 
 | To change | Look at |
 |---|---|
@@ -35,14 +35,6 @@ user rejected that flicker.
 ## Steps
 
 "Required" comes from the user. "Suggested" is open: decide, and record it in DOX.
-
-### Step 2: spacing
-
-- Required: outer spacing, around the whole block, and inner spacing, between windows. Both are
-  configurable.
-- Suggested: two numbers in pixels in the Tiling tab, for all workspaces, 8 by default. Shrink the
-  work area by the outer one, and leave the inner one between the halves of each split. Test sizes
-  that do not fit.
 
 ### Step 3: hotkey list, and floating or tiled per window
 

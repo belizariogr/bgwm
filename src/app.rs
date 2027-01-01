@@ -393,6 +393,7 @@ impl BgwmApp {
     fn apply_tiling_settings(&mut self) {
         let config = self.config.lock().expect("config poisoned");
         self.tiler.set_first_window_only(&config.first_window_only);
+        self.tiler.set_spacing(config.tiling_spacing);
         drop(config);
         self.schedule_tiling();
     }

@@ -58,6 +58,8 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Open a program that starts maximized: it is tiled.
 - [ ] Maximize a tile, open another window, restore the first: it returns to its place. Same with full screen (F11).
 - [ ] Drag or resize a tile with the mouse: it returns to its place when released.
+- [ ] Change both values of **Spacing** and save: the open windows move at once, with the same space on every side and between windows. With 0 they touch each other and the edges.
+- [ ] With spacing, open a new window: it appears in its place without a jump.
 - [ ] Dialogs (e.g. Save as, file properties) and the BGWM settings window are not tiled.
 - [ ] Add a program to **Tile only the first window**, e.g. WhatsApp: its main window is tiled and a call window floats with its own size. Same with the main window minimized or on another workspace.
 - [ ] List Notepad and open two windows (one process): the second floats. List `explorer.exe` and run `explorer.exe C:\Windows` twice (a process for each window): both are tiled.

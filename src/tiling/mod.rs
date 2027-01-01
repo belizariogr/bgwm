@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use tracing::debug;
 
-use crate::config::matches_executable;
+use crate::config::{matches_executable, TilingSpacing};
 use crate::virtual_desktop;
 use crate::window_tracking::{enumerate_main_windows, is_window_valid, MainWindowInfo};
 use first_windows::FirstWindows;
@@ -39,6 +39,7 @@ pub struct Tiler {
     /// When each window appeared. Only recent ones.
     appeared: HashMap<isize, Instant>,
     work_areas: Vec<Rect>,
+    spacing: TilingSpacing,
 }
 
 impl Tiler {
@@ -59,6 +60,11 @@ impl Tiler {
             tiles.retain(|tile| tile.hwnd != hwnd);
         }
         tracked
+    }
+
+    /// Takes effect the next time the windows are arranged.
+    pub fn set_spacing(&mut self, spacing: TilingSpacing) {
+        self.spacing = spacing;
     }
 
     /// Programs of which only the first window of each process is tiled.
@@ -118,7 +124,7 @@ impl Tiler {
                 window::is_shown(tile.hwnd) && window::work_area(tile.hwnd) == Some(area)
             })
             .count();
-        if let Some(target) = fibonacci(area, neighbors + 1).last() {
+        if let Some(target) = fibonacci(area, neighbors + 1, self.spacing).last() {
             window::place(hwnd, *target);
         }
     }
@@ -165,7 +171,7 @@ impl Tiler {
 
             let mut refused = HashSet::new();
             for (area, tiles) in monitors {
-                for (tile, target) in tiles.iter().zip(fibonacci(area, tiles.len())) {
+                for (tile, target) in tiles.iter().zip(fibonacci(area, tiles.len(), self.spacing)) {
                     if !is_enlarged_by_user(tile) && !window::place(tile.hwnd, target) {
                         refused.insert(tile.hwnd);
                     }

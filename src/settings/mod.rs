@@ -4,7 +4,8 @@ use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 
 use crate::config::{
-    is_executable_full_path, AppRule, Config, ConfigError, SettingsWindow, WorkspaceLayout,
+    is_executable_full_path, AppRule, Config, ConfigError, SettingsWindow, TilingSpacing,
+    WorkspaceLayout,
 };
 use crate::hotkeys::hotkey_help_sections;
 use crate::process_job::ChildProcessJob;
@@ -169,6 +170,7 @@ impl eframe::App for SettingsApp {
                                 SettingsTab::Hotkeys => self.draw_hotkeys_tab(ui),
                                 SettingsTab::Tiling => {
                                     self.draw_tiling_tab(ui);
+                                    self.draw_tiling_spacing(ui);
                                     self.draw_first_window_only(ui);
                                 }
                                 SettingsTab::AppRules => self.draw_app_rules_tab(ui),
@@ -576,6 +578,31 @@ impl SettingsApp {
                                     }
                                 }
                             });
+                            ui.end_row();
+                        }
+                    });
+            },
+        );
+    }
+
+    fn draw_tiling_spacing(&mut self, ui: &mut egui::Ui) {
+        let spacing = &mut self.config.tiling_spacing;
+        section_card(
+            ui,
+            "Spacing",
+            "Space left free around the windows of tiled workspaces.",
+            |ui| {
+                egui::Grid::new("tiling_spacing_grid")
+                    .num_columns(2)
+                    .min_col_width(HOTKEY_WORKSPACE_WIDTH)
+                    .min_row_height(GRID_ROW_HEIGHT)
+                    .show(ui, |ui| {
+                        for (label, value) in [
+                            ("Screen edges", &mut spacing.outer),
+                            ("Between windows", &mut spacing.inner),
+                        ] {
+                            ui.label(RichText::new(label).color(Color32::WHITE));
+                            ui.add(egui::Slider::new(value, 0..=TilingSpacing::MAX).suffix(" px"));
                             ui.end_row();
                         }
                     });

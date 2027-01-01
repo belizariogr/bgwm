@@ -67,6 +67,26 @@ pub enum WorkspaceLayout {
     Tiled,
 }
 
+/// Space left free in tiled workspaces, in pixels of the screen.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TilingSpacing {
+    /// Between the windows and the edges of the screen.
+    pub outer: u32,
+    /// Between one window and the next.
+    pub inner: u32,
+}
+
+impl TilingSpacing {
+    pub const MAX: u32 = 100;
+}
+
+impl Default for TilingSpacing {
+    fn default() -> Self {
+        Self { outer: 8, inner: 8 }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     pub version: u32,
@@ -85,6 +105,8 @@ pub struct Config {
     /// each process is tiled.
     #[serde(default)]
     pub first_window_only: Vec<String>,
+    #[serde(default)]
+    pub tiling_spacing: TilingSpacing,
     pub app_rules: Vec<AppRule>,
     #[serde(default)]
     pub settings_window: SettingsWindow,
@@ -117,6 +139,7 @@ impl Default for Config {
             workspace_icons: HashMap::new(),
             workspace_layouts: HashMap::new(),
             first_window_only: Vec::new(),
+            tiling_spacing: TilingSpacing::default(),
             app_rules: Vec::new(),
             settings_window: SettingsWindow::default(),
             startup: StartupSettings::default(),
@@ -224,6 +247,13 @@ impl Config {
             return Err(ConfigError::Validation(
                 "choose the executable of each tiling exception".into(),
             ));
+        }
+
+        if self.tiling_spacing.outer.max(self.tiling_spacing.inner) > TilingSpacing::MAX {
+            return Err(ConfigError::Validation(format!(
+                "tiling spacing must be at most {} pixels",
+                TilingSpacing::MAX
+            )));
         }
 
         for ws in self
@@ -370,6 +400,23 @@ pub fn matches_executable(rule_exe: &str, process_path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiling_spacing_has_defaults_and_a_limit() {
+        let mut json = serde_json::to_value(Config::default()).unwrap();
+        json["tiling_spacing"] = serde_json::json!({ "inner": 0 });
+        let mut config: Config = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(config.tiling_spacing, TilingSpacing { outer: 8, inner: 0 });
+
+        json.as_object_mut().unwrap().remove("tiling_spacing");
+        let old: Config = serde_json::from_value(json).unwrap();
+        assert_eq!(old.tiling_spacing, TilingSpacing::default());
+
+        config.tiling_spacing.outer = TilingSpacing::MAX;
+        assert!(config.validate().is_ok());
+        config.tiling_spacing.outer += 1;
+        assert!(config.validate().is_err());
+    }
 
     #[test]
     fn default_config_round_trip() {

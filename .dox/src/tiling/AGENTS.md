@@ -30,6 +30,9 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - **Fibonacci layout** (user): the first window takes the screen, the second the right half, the
   third the lower half of that column, and so on. It always continues towards the bottom right corner
   instead of turning in a spiral, so existing windows are only halved and never change sides.
+- **Outer spacing around the block and inner spacing between windows** (user). One pair for all
+  workspaces, 8 pixels by default and at most 100, in real pixels on every monitor, not scaled.
+  Each takes at most a quarter of the length it is taken from, so that no tile disappears.
 - **New windows go last.** When a workspace is tiled for the first time, the last used goes first.
 - **Minimized, maximized and full screen windows keep their place in the order.** The space of a
   minimized one is shared by the others. A maximized or full screen one is left alone until restored.
