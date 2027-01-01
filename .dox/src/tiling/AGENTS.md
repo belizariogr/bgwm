@@ -7,8 +7,8 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 
 ## Ownership
 
-- `layout.rs`: where each window goes. Pure arithmetic.
-- `mod.rs` (`Tiler`): which windows are tiled and in which order.
+- `layout.rs`: the tree of splits and where each window goes. Pure arithmetic.
+- `mod.rs` (`Tiler`): which windows are tiled, and what dragging them does.
 - `first_windows.rs`: programs of which only the first window of each process is tiled. Pure bookkeeping.
 - `highlight.rs`: the border that shows where a dragged window will go.
 - `window.rs`: the Windows calls that inspect and move windows.
@@ -34,28 +34,31 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - **Outer spacing around the block and inner spacing between windows** (user). One pair for all
   workspaces, 8 pixels by default and at most 100, in real pixels on every monitor, not scaled.
   Each takes at most a quarter of the length it is taken from, so that no tile disappears.
+- **The layout is a tree of splits, one per workspace and monitor**, so that any block can be divided
+  (user). A new window divides the last one, which gives the Fibonacci layout. A plain list of
+  windows could only divide the last block.
+- **Each split knows whether it breaks the alternation**, not its direction. So closing a window leaves the
+  others as if it had never been opened.
 - **Resizing a tile with the mouse resizes its neighbors, during the drag** (user). Each split keeps the
-  share of its first window, 10 to 90%. The dragged window is left to the user and goes to its exact
-  place when released. Windows nested in the other half keep their shares.
-- **Shares belong to the position in the layout, per workspace and monitor**, not to the window. They
-  last until the workspace becomes floating or its work area changes, and are not saved to disk.
-- **Closing a window forgets the last split, so the next window opens in the middle** (user). Hiding
-  in the tray counts as closing, minimizing does not. The other splits keep their shares.
+  share of its first part, 10 to 90%. The dragged window is left to the user and goes to its exact
+  place when released.
+- **Closing a window removes its split, so the next one opens in the middle, and side by side if only
+  one or none is left** (user). Hiding in the tray counts as closing, minimizing does not. Layouts also
+  end when the workspace becomes floating, and are not saved to disk.
 - **Neighbors follow at most every 15 ms**, or slow programs would fall behind the mouse.
 - **Dropping a window onto another swaps the two** (user), chosen by the mouse position, as the window
   itself may cover several. Sizes belong to the places, so each takes the size of the other.
 - **The swap already happens during the drag, and a border shows the slot where the window will go**
-  (user). Slots are fixed when the drag starts, and each step starts from the original order, so only
-  two windows are swapped and passing over others leaves no trace. While a window is being moved
+  (user). Places are fixed when the drag starts, and each step starts from the original layout, so
+  passing over other windows leaves no trace. While a window is being moved
   nothing else is arranged.
 - **The border is a window of BGWM** with the accent color, in front of everything and transparent to the
   mouse. It exists only during the drag, and not for a window alone in the workspace (user).
-- **The near half of another window flips their split, the far half swaps** (user: moving a window less
-  than half way into the next one inverts the direction). Near is the side the dragged window comes
-  from. The order stays. The split is that of the first of the two windows.
-- **Each split knows whether it breaks the alternation**, and the later ones alternate from there.
-  So flipping the first split inverts the whole layout. Like its share, it is forgotten when
-  the split is, so with one window or none the next one opens side by side again (user).
+- **The half under the mouse decides between swapping and dividing** (user). Over a window beside the
+  dragged one, the upper half swaps, and the lower half divides that window in two with the dragged one
+  below. Over a window above or below, the left half swaps and the right half divides side by side. Between
+  two windows this inverts their split. Rejected: dividing by how far the window was moved.
+- **Windows of different monitors only swap**, as they have no split in common.
 - **Moving changes two opposite edges, and resizing never does.** That tells them apart, as Windows
   sends the same events for both.
 - **New windows go last.** When a workspace is tiled for the first time, the last used goes first.

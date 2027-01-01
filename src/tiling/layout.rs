@@ -25,6 +25,24 @@ impl Rect {
             bottom: self.bottom - margin,
         }
     }
+
+    /// Start and end in one direction.
+    fn range(&self, direction: Direction) -> (i32, i32) {
+        match direction {
+            Direction::SideBySide => (self.left, self.right),
+            Direction::Stacked => (self.top, self.bottom),
+        }
+    }
+
+    /// Whether the point is in the right half, or in the lower one if `Stacked`.
+    pub fn is_in_second_half(&self, (x, y): (i32, i32), direction: Direction) -> bool {
+        let (start, end) = self.range(direction);
+        let position = match direction {
+            Direction::SideBySide => x,
+            Direction::Stacked => y,
+        };
+        position >= start + (end - start) / 2
+    }
 }
 
 /// Spacing takes at most a quarter of a length, so that something is always left for windows.
@@ -34,123 +52,408 @@ fn fitting(spacing: u32, length: i32) -> i32 {
         .min(length.max(0) / 4)
 }
 
-/// How the space is divided between a window and all the later ones.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Split {
-    /// Part that goes to the window.
-    pub share: f64,
-    /// Splits alternate between side by side and stacked. This one breaks the alternation, which
-    /// goes on from here.
-    pub flipped: bool,
-}
-
-impl Default for Split {
-    fn default() -> Self {
-        Self {
-            share: 0.5,
-            flipped: false,
-        }
-    }
-}
-
-/// Leaves something of both windows to grab with the mouse.
-const SMALLEST_SHARE: f64 = 0.1;
-
-/// Where the first part ends and the second one starts.
-fn parts(start: i32, end: i32, spacing: u32, share: f64) -> (i32, i32) {
-    let gap = fitting(spacing, end - start);
-    let middle = start + (f64::from(end - start - gap) * share).round() as i32;
-    (middle, middle + gap)
-}
-
-/// The tile of window `index` and what is left for the next ones.
-fn split(area: Rect, index: usize, spacing: TilingSpacing, splits: &[Split]) -> (Rect, Rect) {
-    let (mut tile, mut rest) = (area, area);
-    let share = splits.get(index).copied().unwrap_or_default().share;
-    if is_side_by_side(splits, index) {
-        (tile.right, rest.left) = parts(area.left, area.right, spacing.inner, share);
-    } else {
-        (tile.bottom, rest.top) = parts(area.top, area.bottom, spacing.inner, share);
-    }
-    (tile, rest)
-}
-
-/// The other direction is stacked. `splits` may hold fewer than there are: the rest are default.
-pub fn is_side_by_side(splits: &[Split], index: usize) -> bool {
-    let flips = splits.iter().take(index + 1).filter(|split| split.flipped);
-    (index + flips.count()) % 2 == 0
-}
-
 /// Resizing never changes two opposite edges, and moving always does.
 pub fn is_move(from: Rect, to: Rect) -> bool {
     (from.left != to.left && from.right != to.right)
         || (from.top != to.top && from.bottom != to.bottom)
 }
 
-/// Changes the splits after the user resized window `index` from `from` to `to`.
-pub fn resize(
-    area: Rect,
-    count: usize,
-    spacing: TilingSpacing,
-    splits: &mut Vec<Split>,
-    index: usize,
-    (from, to): (Rect, Rect),
-) {
-    let horizontal = (from.left != to.left, from.right != to.right);
-    let vertical = (from.top != to.top, from.bottom != to.bottom);
-    for (side_by_side, moved) in [(true, horizontal), (false, vertical)] {
-        if moved == (false, false) {
-            continue;
-        }
-        // The split before the window holds its left or top edge. Its own split holds the
-        // opposite edge, which must stay where it is when the first one changes.
-        let before = (0..index)
-            .rev()
-            .find(|split| is_side_by_side(splits, *split) == side_by_side);
-        let own =
-            (is_side_by_side(splits, index) == side_by_side && index + 1 < count).then_some(index);
-        for (changed, ends_at_edge) in [(before.filter(|_| moved.0), false), (own, true)] {
-            let Some(changed) = changed else { continue };
-            let rest = (0..changed).fold(area.shrink(spacing.outer), |rest, index| {
-                split(rest, index, spacing, splits).1
-            });
-            let (start, end, edge) = match (side_by_side, ends_at_edge) {
-                (true, true) => (rest.left, rest.right, to.right),
-                (true, false) => (rest.left, rest.right, to.left),
-                (false, true) => (rest.top, rest.bottom, to.bottom),
-                (false, false) => (rest.top, rest.bottom, to.top),
-            };
-            let gap = fitting(spacing.inner, end - start);
-            let first = if ends_at_edge { edge } else { edge - gap } - start;
-            let share = f64::from(first) / f64::from((end - start - gap).max(1));
-            if splits.len() <= changed {
-                splits.resize(changed + 1, Split::default());
-            }
-            splits[changed].share = share.clamp(SMALLEST_SHARE, 1.0 - SMALLEST_SHARE);
+/// How the two parts of a split are placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    SideBySide,
+    Stacked,
+}
+
+impl Direction {
+    pub fn other(self) -> Self {
+        match self {
+            Self::SideBySide => Self::Stacked,
+            Self::Stacked => Self::SideBySide,
         }
     }
 }
 
-/// Fibonacci layout: every new window takes a part of the last one. The first split is side by
-/// side, the next one above and below, and so on, always towards the bottom right corner.
-pub fn fibonacci(area: Rect, count: usize, spacing: TilingSpacing, splits: &[Split]) -> Vec<Rect> {
-    let mut tiles = Vec::with_capacity(count);
-    let mut rest = area.shrink(spacing.outer);
-    for index in 0..count {
-        if index + 1 == count {
-            tiles.push(rest);
-            break;
+const FIRST_DIRECTION: Direction = Direction::SideBySide;
+/// Leaves something of both parts to grab with the mouse.
+const SMALLEST_SHARE: f64 = 0.1;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Node {
+    Window(isize),
+    Split(Box<Split>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Split {
+    /// Size of the first part, from 0 to 1.
+    share: f64,
+    /// A split has the other direction than the one around it. This one has the same, and those
+    /// inside alternate from here.
+    flipped: bool,
+    first: Node,
+    second: Node,
+}
+
+impl Split {
+    /// `expected` is the direction it has if not flipped.
+    fn direction(&self, expected: Direction) -> Direction {
+        if self.flipped {
+            expected.other()
+        } else {
+            expected
         }
-        let (tile, next) = split(rest, index, spacing, splits);
-        tiles.push(tile);
-        rest = next;
     }
-    tiles
+
+    fn parts(&self, area: Rect, direction: Direction, gap: u32) -> (Rect, Rect) {
+        let (start, end) = area.range(direction);
+        let gap = fitting(gap, end - start);
+        let middle = start + (f64::from(end - start - gap) * self.share).round() as i32;
+        let (mut first, mut second) = (area, area);
+        match direction {
+            Direction::SideBySide => (first.right, second.left) = (middle, middle + gap),
+            Direction::Stacked => (first.bottom, second.top) = (middle, middle + gap),
+        }
+        (first, second)
+    }
+}
+
+/// Windows of one monitor. Hidden ones keep their place, and the others share their space.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout(Option<Node>);
+
+/// What is needed to turn a layout into rectangles.
+pub struct Screen<'a> {
+    pub area: Rect,
+    pub spacing: TilingSpacing,
+    pub is_shown: &'a dyn Fn(isize) -> bool,
+}
+
+impl Layout {
+    /// From left to right and from top to bottom.
+    pub fn windows(&self) -> Vec<isize> {
+        let mut windows = Vec::new();
+        if let Some(root) = &self.0 {
+            root.collect(&mut windows);
+        }
+        windows
+    }
+
+    /// Fibonacci: every new window takes half of the last one. The first split is side by side,
+    /// the next one stacked, and so on, always towards the bottom right corner.
+    pub fn push(&mut self, hwnd: isize) {
+        let Some(mut last) = self.0.as_mut() else {
+            self.0 = Some(Node::Window(hwnd));
+            return;
+        };
+        while let Node::Split(split) = last {
+            last = &mut split.second;
+        }
+        last.split(hwnd, false);
+    }
+
+    /// The other part of its split takes the space.
+    pub fn remove(&mut self, hwnd: isize) {
+        self.0 = self.0.take().and_then(|root| root.without(hwnd));
+    }
+
+    /// Removes the windows that are not in `windows` and adds the new ones, in that order.
+    pub fn update(&mut self, windows: &[isize]) {
+        let known = self.windows();
+        for hwnd in known.iter().filter(|hwnd| !windows.contains(hwnd)) {
+            self.remove(*hwnd);
+        }
+        for hwnd in windows.iter().filter(|hwnd| !known.contains(hwnd)) {
+            self.push(*hwnd);
+        }
+    }
+
+    /// Each takes the place of the other. One of them may be in another layout.
+    pub fn swap(&mut self, one: isize, other: isize) {
+        if let Some(root) = &mut self.0 {
+            root.swap(one, other);
+        }
+    }
+
+    /// Takes `hwnd` from its place and gives it the second half of `target`.
+    pub fn divide(&mut self, target: isize, hwnd: isize, direction: Direction, screen: &Screen) {
+        if target == hwnd {
+            return;
+        }
+        self.remove(hwnd);
+        let Some(expected) = self.expected_direction(target, screen) else {
+            return;
+        };
+        if let Some(target) = self.0.as_mut().and_then(|root| root.find(target)) {
+            target.split(hwnd, direction != expected);
+        }
+    }
+
+    /// Direction that a split in the place of this window would have.
+    fn expected_direction(&self, hwnd: isize, screen: &Screen) -> Option<Direction> {
+        let mut node = self.0.as_ref().filter(|root| root.contains(hwnd))?;
+        let mut expected = FIRST_DIRECTION;
+        while let Node::Split(split) = node {
+            if split.is_visible(screen) {
+                expected = split.direction(expected).other();
+            }
+            node = split.part_with(hwnd).0;
+        }
+        Some(expected)
+    }
+
+    /// Direction of the split between two visible windows.
+    pub fn direction_between(
+        &self,
+        one: isize,
+        other: isize,
+        screen: &Screen,
+    ) -> Option<Direction> {
+        let mut node = self
+            .0
+            .as_ref()
+            .filter(|root| one != other && root.contains(one) && root.contains(other))?;
+        let mut expected = FIRST_DIRECTION;
+        while let Node::Split(split) = node {
+            let (part, is_first) = split.part_with(one);
+            if split.part_with(other).1 != is_first {
+                return Some(split.direction(expected));
+            }
+            if split.is_visible(screen) {
+                expected = split.direction(expected).other();
+            }
+            node = part;
+        }
+        None
+    }
+
+    /// Place of each visible window.
+    pub fn places(&self, screen: &Screen) -> Vec<(isize, Rect)> {
+        let mut places = Vec::new();
+        if let Some(root) = self.0.as_ref().filter(|root| root.is_shown(screen)) {
+            let area = screen.area.shrink(screen.spacing.outer);
+            root.place(area, FIRST_DIRECTION, screen, &mut places);
+        }
+        places
+    }
+
+    /// The user moved edges of a window from `from` to `to`.
+    pub fn resize(&mut self, hwnd: isize, (from, to): (Rect, Rect), screen: &Screen) {
+        let Some(root) = self.0.as_mut().filter(|root| root.contains(hwnd)) else {
+            return;
+        };
+        let area = screen.area.shrink(screen.spacing.outer);
+        for direction in [Direction::SideBySide, Direction::Stacked] {
+            if from.range(direction) != to.range(direction) {
+                root.resize(
+                    hwnd,
+                    to.range(direction),
+                    direction,
+                    (area, FIRST_DIRECTION),
+                    screen,
+                );
+            }
+        }
+    }
+}
+
+impl Node {
+    fn collect(&self, windows: &mut Vec<isize>) {
+        match self {
+            Self::Window(hwnd) => windows.push(*hwnd),
+            Self::Split(split) => {
+                split.first.collect(windows);
+                split.second.collect(windows);
+            }
+        }
+    }
+
+    fn any(&self, test: &dyn Fn(isize) -> bool) -> bool {
+        match self {
+            Self::Window(hwnd) => test(*hwnd),
+            Self::Split(split) => split.first.any(test) || split.second.any(test),
+        }
+    }
+
+    fn contains(&self, hwnd: isize) -> bool {
+        self.any(&|other| other == hwnd)
+    }
+
+    fn is_shown(&self, screen: &Screen) -> bool {
+        self.any(screen.is_shown)
+    }
+
+    fn find(&mut self, hwnd: isize) -> Option<&mut Node> {
+        match self {
+            Self::Window(other) => (*other == hwnd).then_some(self),
+            Self::Split(split) => {
+                let Split { first, second, .. } = &mut **split;
+                first.find(hwnd).or_else(|| second.find(hwnd))
+            }
+        }
+    }
+
+    fn swap(&mut self, one: isize, other: isize) {
+        match self {
+            Self::Window(hwnd) if *hwnd == one => *hwnd = other,
+            Self::Window(hwnd) if *hwnd == other => *hwnd = one,
+            Self::Window(_) => {}
+            Self::Split(split) => {
+                split.first.swap(one, other);
+                split.second.swap(one, other);
+            }
+        }
+    }
+
+    fn without(self, hwnd: isize) -> Option<Node> {
+        match self {
+            Self::Window(other) => (other != hwnd).then_some(self),
+            Self::Split(split) => {
+                let Split {
+                    share,
+                    flipped,
+                    first,
+                    second,
+                } = *split;
+                match (first.without(hwnd), second.without(hwnd)) {
+                    (Some(first), Some(second)) => Some(Self::Split(Box::new(Split {
+                        share,
+                        flipped,
+                        first,
+                        second,
+                    }))),
+                    (first, second) => first.or(second),
+                }
+            }
+        }
+    }
+
+    /// Gives half of the space to a new window.
+    fn split(&mut self, hwnd: isize, flipped: bool) {
+        let first = std::mem::replace(self, Self::Window(hwnd));
+        *self = Self::Split(Box::new(Split {
+            share: 0.5,
+            flipped,
+            first,
+            second: Self::Window(hwnd),
+        }));
+    }
+
+    fn place(
+        &self,
+        area: Rect,
+        expected: Direction,
+        screen: &Screen,
+        places: &mut Vec<(isize, Rect)>,
+    ) {
+        match self {
+            Self::Window(hwnd) => places.push((*hwnd, area)),
+            Self::Split(split) if split.is_visible(screen) => {
+                let direction = split.direction(expected);
+                let (first, second) = split.parts(area, direction, screen.spacing.inner);
+                split.first.place(first, direction.other(), screen, places);
+                split
+                    .second
+                    .place(second, direction.other(), screen, places);
+            }
+            Self::Split(split) => {
+                let shown = if split.first.is_shown(screen) {
+                    &split.first
+                } else {
+                    &split.second
+                };
+                shown.place(area, expected, screen, places);
+            }
+        }
+    }
+
+    /// Puts both edges of the window at `edges`, where splits hold them. The outer split comes
+    /// first, as it moves what is inside. An edge that did not move must stay where it is then.
+    fn resize(
+        &mut self,
+        hwnd: isize,
+        edges: (i32, i32),
+        direction: Direction,
+        (area, expected): (Rect, Direction),
+        screen: &Screen,
+    ) {
+        let Self::Split(split) = self else {
+            return;
+        };
+        let (_, is_first) = split.part_with(hwnd);
+        let (mut area, mut inside) = (area, expected);
+        if split.is_visible(screen) {
+            let own = split.direction(expected);
+            inside = own.other();
+            let holds_edge = own == direction
+                && !split
+                    .part_with(hwnd)
+                    .0
+                    .holds_edge(hwnd, is_first, direction, inside, screen);
+            if holds_edge {
+                let (start, end) = area.range(direction);
+                let gap = fitting(screen.spacing.inner, end - start);
+                let size = if is_first {
+                    edges.1 - start
+                } else {
+                    edges.0 - gap - start
+                };
+                split.share = (f64::from(size) / f64::from((end - start - gap).max(1)))
+                    .clamp(SMALLEST_SHARE, 1.0 - SMALLEST_SHARE);
+            }
+            let (first, second) = split.parts(area, own, screen.spacing.inner);
+            area = if is_first { first } else { second };
+        }
+        let part = if is_first {
+            &mut split.first
+        } else {
+            &mut split.second
+        };
+        part.resize(hwnd, edges, direction, (area, inside), screen);
+    }
+
+    /// Whether a split in here holds the end of the window, or its start if not `end`.
+    fn holds_edge(
+        &self,
+        hwnd: isize,
+        end: bool,
+        direction: Direction,
+        expected: Direction,
+        screen: &Screen,
+    ) -> bool {
+        let Self::Split(split) = self else {
+            return false;
+        };
+        let (part, is_first) = split.part_with(hwnd);
+        if !split.is_visible(screen) {
+            return part.holds_edge(hwnd, end, direction, expected, screen);
+        }
+        let own = split.direction(expected);
+        (own == direction && is_first == end)
+            || part.holds_edge(hwnd, end, direction, own.other(), screen)
+    }
+}
+
+impl Split {
+    /// Whether it separates something. If one part is hidden, the other takes everything.
+    fn is_visible(&self, screen: &Screen) -> bool {
+        self.first.is_shown(screen) && self.second.is_shown(screen)
+    }
+
+    /// The part where the window is, and whether it is the first one.
+    fn part_with(&self, hwnd: isize) -> (&Node, bool) {
+        if self.first.contains(hwnd) {
+            (&self.first, true)
+        } else {
+            (&self.second, false)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use Direction::{SideBySide, Stacked};
 
     const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
         Rect {
@@ -161,65 +464,174 @@ mod tests {
         }
     }
 
-    const SCREEN: Rect = rect(0, 0, 1600, 800);
-    const NO_SPACING: TilingSpacing = TilingSpacing { outer: 0, inner: 0 };
+    const AREA: Rect = rect(0, 0, 1600, 800);
 
-    const SPACING: TilingSpacing = TilingSpacing {
-        outer: 10,
-        inner: 20,
-    };
+    fn screen(outer: u32, inner: u32) -> Screen<'static> {
+        Screen {
+            area: AREA,
+            spacing: TilingSpacing { outer, inner },
+            is_shown: &|_| true,
+        }
+    }
 
-    /// Moves the edges of one window with the mouse and returns the new tiles.
-    fn resized(count: usize, index: usize, change: impl Fn(&mut Rect)) -> Vec<Rect> {
-        let from = fibonacci(SCREEN, count, SPACING, &[])[index];
+    fn plain() -> Screen<'static> {
+        screen(0, 0)
+    }
+
+    /// Windows 1, 2, 3...
+    fn layout(count: isize) -> Layout {
+        let mut layout = Layout::default();
+        layout.update(&(1..=count).collect::<Vec<_>>());
+        layout
+    }
+
+    fn rects(layout: &Layout, screen: &Screen) -> Vec<Rect> {
+        layout.places(screen).into_iter().map(|(_, r)| r).collect()
+    }
+
+    /// Changes the edges of one window with the mouse and returns the new places.
+    fn resized(count: isize, hwnd: isize, change: impl Fn(&mut Rect)) -> Vec<Rect> {
+        let screen = screen(10, 20);
+        let mut layout = layout(count);
+        let from = rects(&layout, &screen)[hwnd as usize - 1];
         let mut to = from;
         change(&mut to);
-        let mut splits = Vec::new();
-        resize(SCREEN, count, SPACING, &mut splits, index, (from, to));
-        fibonacci(SCREEN, count, SPACING, &splits)
+        layout.resize(hwnd, (from, to), &screen);
+        rects(&layout, &screen)
     }
 
     #[test]
-    fn neighbor_follows_from_both_sides() {
-        let expected = [rect(10, 10, 1000, 790), rect(1020, 10, 1590, 790)];
-        assert_eq!(resized(2, 0, |r| r.right = 1000), expected);
-        assert_eq!(resized(2, 1, |r| r.left = 1020), expected);
-    }
-
-    #[test]
-    fn neighbor_follows_above_and_below() {
-        let expected = [
-            rect(10, 10, 790, 790),
-            rect(810, 10, 1590, 200),
-            rect(810, 220, 1590, 790),
-        ];
-        assert_eq!(resized(3, 1, |r| r.bottom = 200), expected);
-        assert_eq!(resized(3, 2, |r| r.top = 220), expected);
-    }
-
-    #[test]
-    fn a_corner_changes_both_directions() {
-        let tiles = resized(3, 2, |r| (r.left, r.top) = (600, 300));
+    fn fibonacci() {
+        assert!(layout(0).places(&plain()).is_empty());
+        assert_eq!(rects(&layout(1), &plain()), [AREA]);
         assert_eq!(
-            tiles,
+            rects(&layout(2), &plain()),
+            [rect(0, 0, 800, 800), rect(800, 0, 1600, 800)]
+        );
+        assert_eq!(
+            rects(&layout(4), &plain()),
             [
-                rect(10, 10, 580, 790),
-                rect(600, 10, 1590, 280),
-                rect(600, 300, 1590, 790)
+                rect(0, 0, 800, 800),
+                rect(800, 0, 1600, 400),
+                rect(800, 400, 1200, 800),
+                rect(1200, 400, 1600, 800)
             ]
         );
     }
 
-    fn flipped(index: usize) -> Vec<Split> {
-        let mut splits = vec![Split::default(); index + 1];
-        splits[index].flipped = true;
-        splits
+    #[test]
+    fn places_cover_odd_sizes_and_negative_positions() {
+        let area = rect(-1367, -51, 0, 718);
+        let size = |r: &Rect| i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
+        for count in 1..8 {
+            let places = rects(&layout(count), &Screen { area, ..plain() });
+            assert_eq!(places.iter().map(size).sum::<i64>(), size(&area));
+        }
     }
 
     #[test]
-    fn flipping_the_first_split_inverts_everything() {
+    fn spacing_around_the_block_and_between_windows() {
         assert_eq!(
-            fibonacci(SCREEN, 3, NO_SPACING, &flipped(0)),
+            rects(&layout(3), &screen(10, 20)),
+            [
+                rect(10, 10, 790, 790),
+                rect(810, 10, 1590, 390),
+                rect(810, 410, 1590, 790)
+            ]
+        );
+        for place in rects(&layout(8), &screen(u32::MAX, u32::MAX)) {
+            assert!(
+                place.right > place.left && place.bottom > place.top,
+                "{place:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn closing_leaves_the_same_as_if_the_window_never_opened() {
+        let mut three = layout(3);
+        three.remove(1);
+        assert_eq!(rects(&three, &plain()), rects(&layout(2), &plain()));
+        assert_eq!(three.windows(), [2, 3]);
+        three.update(&[]);
+        assert!(three.windows().is_empty());
+    }
+
+    #[test]
+    fn with_one_window_left_everything_starts_again() {
+        let mut two = layout(2);
+        two.divide(1, 2, Stacked, &plain());
+        two.update(&[1]);
+        two.update(&[1, 2]);
+        assert_eq!(two, layout(2));
+    }
+
+    #[test]
+    fn hidden_window_keeps_its_place() {
+        let mut two = layout(3);
+        two.divide(1, 2, Stacked, &plain());
+        let hidden = Screen {
+            is_shown: &|hwnd| hwnd != 1,
+            ..plain()
+        };
+        assert_eq!(
+            two.places(&hidden),
+            [(2, rect(0, 0, 800, 800)), (3, rect(800, 0, 1600, 800))]
+        );
+        assert_eq!(rects(&two, &plain())[0], rect(0, 0, 800, 400));
+    }
+
+    #[test]
+    fn swapping_exchanges_places() {
+        let mut three = layout(3);
+        three.swap(1, 3);
+        assert_eq!(three.windows(), [3, 2, 1]);
+        three.swap(3, 1);
+        assert_eq!(three, layout(3));
+    }
+
+    #[test]
+    fn dividing_between_two_windows_inverts_their_split() {
+        // Either one goes to the second half of the other.
+        for (target, hwnd) in [(1, 2), (2, 1)] {
+            let mut two = layout(2);
+            two.divide(target, hwnd, Stacked, &plain());
+            let stacked = [
+                (target, rect(0, 0, 1600, 400)),
+                (hwnd, rect(0, 400, 1600, 800)),
+            ];
+            assert_eq!(two.places(&plain()), stacked);
+            assert_eq!(two.direction_between(1, 2, &plain()), Some(Stacked));
+            two.divide(target, hwnd, SideBySide, &plain());
+            assert_eq!(two.windows(), [target, hwnd]);
+            assert_eq!(two.direction_between(1, 2, &plain()), Some(SideBySide));
+        }
+    }
+
+    #[test]
+    fn dividing_any_block_changes_only_that_block() {
+        let mut three = layout(3);
+        three.divide(1, 3, Stacked, &plain());
+        assert_eq!(
+            three.places(&plain()),
+            [
+                (1, rect(0, 0, 800, 400)),
+                (3, rect(0, 400, 800, 800)),
+                (2, rect(800, 0, 1600, 800))
+            ]
+        );
+        // The next window still goes to the last place.
+        three.push(4);
+        assert_eq!(three.windows(), [1, 3, 2, 4]);
+    }
+
+    #[test]
+    fn windows_after_a_flipped_split_alternate_from_it() {
+        let mut two = layout(2);
+        two.divide(1, 2, Stacked, &plain());
+        two.push(3);
+        assert_eq!(
+            rects(&two, &plain()),
             [
                 rect(0, 0, 1600, 400),
                 rect(0, 400, 800, 800),
@@ -229,39 +641,39 @@ mod tests {
     }
 
     #[test]
-    fn flipping_a_later_split_keeps_the_ones_before() {
-        assert_eq!(
-            fibonacci(SCREEN, 4, NO_SPACING, &flipped(1)),
-            [
-                rect(0, 0, 800, 800),
-                rect(800, 0, 1200, 800),
-                rect(1200, 0, 1600, 400),
-                rect(1200, 400, 1600, 800)
-            ]
-        );
+    fn neighbor_follows_from_both_sides() {
+        let expected = [rect(10, 10, 1000, 790), rect(1020, 10, 1590, 790)];
+        assert_eq!(resized(2, 1, |r| r.right = 1000), expected);
+        assert_eq!(resized(2, 2, |r| r.left = 1020), expected);
     }
 
     #[test]
-    fn resizing_follows_flipped_splits() {
-        // Three columns: the middle one has a neighbor on each side.
-        let mut splits = flipped(1);
-        let from = fibonacci(SCREEN, 3, NO_SPACING, &splits)[1];
-        let to = Rect { left: 600, ..from };
-        resize(SCREEN, 3, NO_SPACING, &mut splits, 1, (from, to));
+    fn neighbor_follows_above_and_below() {
+        let expected = [
+            rect(10, 10, 790, 790),
+            rect(810, 10, 1590, 200),
+            rect(810, 220, 1590, 790),
+        ];
+        assert_eq!(resized(3, 2, |r| r.bottom = 200), expected);
+        assert_eq!(resized(3, 3, |r| r.top = 220), expected);
+    }
+
+    #[test]
+    fn a_corner_changes_both_directions() {
         assert_eq!(
-            fibonacci(SCREEN, 3, NO_SPACING, &splits),
+            resized(3, 3, |r| (r.left, r.top) = (600, 300)),
             [
-                rect(0, 0, 600, 800),
-                rect(600, 0, 1200, 800),
-                rect(1200, 0, 1600, 800)
+                rect(10, 10, 580, 790),
+                rect(600, 10, 1590, 280),
+                rect(600, 300, 1590, 790)
             ]
         );
     }
 
     #[test]
     fn the_opposite_edge_stays() {
-        let before = fibonacci(SCREEN, 4, SPACING, &[])[2];
-        let after = resized(4, 2, |r| r.left = 600)[2];
+        let before = rects(&layout(4), &screen(10, 20))[2];
+        let after = resized(4, 3, |r| r.left = 600)[2];
         assert_eq!(
             after,
             Rect {
@@ -272,102 +684,41 @@ mod tests {
     }
 
     #[test]
+    fn resizing_inside_a_divided_block() {
+        let mut three = layout(3);
+        three.divide(1, 3, Stacked, &plain());
+        let from = rect(0, 400, 800, 800);
+        let to = rect(0, 300, 800, 800);
+        three.resize(3, (from, to), &plain());
+        three.resize(3, (to, Rect { right: 1000, ..to }), &plain());
+        assert_eq!(
+            three.places(&plain()),
+            [
+                (1, rect(0, 0, 1000, 300)),
+                (3, rect(0, 300, 1000, 800)),
+                (2, rect(1000, 0, 1600, 800))
+            ]
+        );
+    }
+
+    #[test]
     fn edges_of_the_screen_do_not_move_and_no_window_disappears() {
         assert_eq!(
-            resized(2, 1, |r| r.right = 1200),
-            fibonacci(SCREEN, 2, SPACING, &[])
+            resized(2, 2, |r| r.right = 1200),
+            rects(&layout(2), &screen(10, 20))
         );
         for right in [-500, 5000] {
-            for tile in resized(2, 0, |r| r.right = right) {
-                assert!(tile.right - tile.left > 100, "{tile:?}");
+            for place in resized(2, 1, |r| r.right = right) {
+                assert!(place.right - place.left > 100, "{place:?}");
             }
         }
     }
 
     #[test]
     fn moving_a_window_is_not_resizing() {
-        let (from, to) = (rect(0, 0, 800, 800), rect(50, 0, 850, 800));
-        assert!(is_move(from, to));
+        let from = rect(0, 0, 800, 800);
+        assert!(is_move(from, rect(50, 0, 850, 800)));
         assert!(!is_move(from, Rect { right: 850, ..from }));
         assert!(!is_move(from, from));
-    }
-
-    #[test]
-    fn spacing_around_the_block_and_between_windows() {
-        let spacing = TilingSpacing {
-            outer: 10,
-            inner: 20,
-        };
-        assert_eq!(
-            fibonacci(SCREEN, 1, spacing, &[]),
-            [rect(10, 10, 1590, 790)]
-        );
-        assert_eq!(
-            fibonacci(SCREEN, 3, spacing, &[]),
-            [
-                rect(10, 10, 790, 790),
-                rect(810, 10, 1590, 390),
-                rect(810, 410, 1590, 790)
-            ]
-        );
-    }
-
-    #[test]
-    fn windows_keep_some_size_with_spacing_that_does_not_fit() {
-        let spacing = TilingSpacing {
-            outer: u32::MAX,
-            inner: u32::MAX,
-        };
-        for tile in fibonacci(SCREEN, 8, spacing, &[]) {
-            assert!(tile.right > tile.left && tile.bottom > tile.top, "{tile:?}");
-        }
-    }
-
-    #[test]
-    fn no_windows_no_tiles() {
-        assert!(fibonacci(SCREEN, 0, NO_SPACING, &[]).is_empty());
-    }
-
-    #[test]
-    fn one_window_takes_everything() {
-        assert_eq!(fibonacci(SCREEN, 1, NO_SPACING, &[]), [SCREEN]);
-    }
-
-    #[test]
-    fn second_window_takes_the_right_half() {
-        assert_eq!(
-            fibonacci(SCREEN, 2, NO_SPACING, &[]),
-            [rect(0, 0, 800, 800), rect(800, 0, 1600, 800)]
-        );
-    }
-
-    #[test]
-    fn third_window_splits_the_second_column() {
-        assert_eq!(
-            fibonacci(SCREEN, 3, NO_SPACING, &[]),
-            [
-                rect(0, 0, 800, 800),
-                rect(800, 0, 1600, 400),
-                rect(800, 400, 1600, 800)
-            ]
-        );
-    }
-
-    #[test]
-    fn fourth_window_splits_the_third_side_by_side() {
-        let tiles = fibonacci(SCREEN, 4, NO_SPACING, &[]);
-        assert_eq!(tiles[2], rect(800, 400, 1200, 800));
-        assert_eq!(tiles[3], rect(1200, 400, 1600, 800));
-    }
-
-    #[test]
-    fn tiles_cover_odd_sizes_and_negative_positions() {
-        let area = rect(-1367, -51, 0, 718);
-        let size = |r: &Rect| i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
-        for count in 1..8 {
-            let tiles = fibonacci(area, count, NO_SPACING, &[]);
-            assert_eq!(tiles.len(), count);
-            assert_eq!(tiles.iter().map(size).sum::<i64>(), size(&area));
-        }
     }
 }

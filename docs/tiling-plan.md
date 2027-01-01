@@ -22,7 +22,7 @@ Then resizing and swapping with the mouse.
 
 | To change | Look at |
 |---|---|
-| Size and position of tiles | `src/tiling/layout.rs`, `fibonacci` |
+| Size and position of tiles | `src/tiling/layout.rs`, `Layout` (`push`, `places`) |
 | Which windows are tiled, and their order | `src/tiling/mod.rs`, `Tiler::arrange` and `Tiler::prepare` |
 | Moving a window | `src/tiling/window.rs`, `place` |
 | When to arrange | `src/app.rs`, `schedule_tiling`, `schedule_tiling_now`, `poll_tiling` |
@@ -50,9 +50,9 @@ user rejected that flicker.
 ### Step 5: move with hotkeys
 
 - Required: hotkeys that move the focused window to another place in the layout, and one that flips its
-  split between side by side and stacked (`flip` in `src/tiling/mod.rs`).
+  split between side by side and stacked (`Layout::divide`).
 - Suggested: one per direction, swapping with the nearest tile on that side of the same monitor
-  (`swap` in `src/tiling/mod.rs`). Keep the search for
+  (`Layout::swap`). Keep the search for
   the neighbor pure, in `layout.rs`.
 
 ### Step 6: floating windows in front
@@ -68,8 +68,8 @@ user rejected that flicker.
 ### Step 7: resize with hotkeys
 
 - Required: hotkeys to grow and shrink windows.
-- Each split already has a share that resizing with the mouse changes (`Tiler::shares`).
-- Suggested: reuse `layout::resize`, moving the edge that the window shares with a neighbor.
+- Each split already has a share that resizing with the mouse changes (`Layout::resize`).
+- Suggested: reuse `Layout::resize`, moving the edge that the window shares with a neighbor.
 
 ## Building
 

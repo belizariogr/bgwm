@@ -15,7 +15,7 @@ use crate::virtual_desktop;
 use crate::window_tracking::{enumerate_main_windows, is_window_valid, MainWindowInfo};
 use first_windows::FirstWindows;
 use highlight::Highlight;
-use layout::{fibonacci, is_move, is_side_by_side, resize, Rect, Split};
+use layout::{is_move, Direction, Layout, Rect, Screen};
 
 /// Some programs restore their last position, maximized or not, shortly after opening. A
 /// window maximized later was maximized by the user and is left alone.
@@ -36,12 +36,11 @@ struct Tile {
 struct Drag {
     hwnd: isize,
     workspace: u128,
-    area: Rect,
-    /// Windows that share the monitor with it, in layout order.
-    windows: Vec<isize>,
+    monitor: isize,
     /// As it was before the drag. Everything is computed from here, so Esc undoes it.
     bounds: Rect,
-    splits: Vec<Split>,
+    /// Layouts of the workspace before the drag, by monitor.
+    layouts: HashMap<isize, Layout>,
     /// Once moved it is never a resize, even if Windows then snaps the window to another size.
     moved: bool,
     /// Where the window was at the last step. The mouse only counts at a step: it may go on after
@@ -49,8 +48,6 @@ struct Drag {
     last: Rect,
     /// Places the window can go to, on all monitors, and who had them before the drag.
     slots: Vec<Slot>,
-    /// Index of its own slot.
-    own: usize,
     goal: Goal,
     highlight: Option<Highlight>,
 }
@@ -60,10 +57,10 @@ struct Drag {
 enum Goal {
     /// It goes back to its place.
     Stay,
-    /// It swaps places with the window of this slot.
-    Swap(usize),
-    /// This split changes between side by side and stacked.
-    Flip(usize),
+    /// It swaps places with this window.
+    Swap(isize),
+    /// It takes the right or lower half of this window.
+    Divide(isize, Direction),
     /// It stays on a monitor without tiles.
     Leave,
 }
@@ -71,31 +68,22 @@ enum Goal {
 #[derive(Debug, Clone, Copy)]
 struct Slot {
     hwnd: isize,
-    /// Work area of its monitor.
-    area: Rect,
+    monitor: isize,
     place: Rect,
 }
 
-impl Drag {
-    fn goal_over(&self, slot: usize, cursor: (i32, i32)) -> Goal {
-        if slot == self.own {
+impl Slot {
+    /// What the mouse asks for over this slot. `split` is the direction of the split between its
+    /// window and the dragged one, or None if they are on different monitors.
+    fn goal(&self, dragged: isize, split: Option<Direction>, cursor: (i32, i32)) -> Goal {
+        if self.hwnd == dragged {
             return Goal::Stay;
         }
-        let index = |slot: usize| {
-            let hwnd = self.slots[slot].hwnd;
-            self.windows.iter().position(|window| *window == hwnd)
-        };
-        // Windows of another monitor are in none of the splits of this one.
-        let (Some(own), Some(other)) = (index(self.own), index(slot)) else {
-            return Goal::Swap(slot);
-        };
-        // The first of two windows has a split with all the later ones on the other side.
-        let split = own.min(other);
-        let side_by_side = is_side_by_side(&self.splits, split);
-        if is_in_near_half(self.slots[slot].place, cursor, side_by_side, own < other) {
-            Goal::Flip(split)
-        } else {
-            Goal::Swap(slot)
+        match split.map(Direction::other) {
+            Some(across) if self.place.is_in_second_half(cursor, across) => {
+                Goal::Divide(self.hwnd, across)
+            }
+            _ => Goal::Swap(self.hwnd),
         }
     }
 }
@@ -111,8 +99,8 @@ pub struct Tiler {
     appeared: HashMap<isize, Instant>,
     work_areas: Vec<Rect>,
     spacing: TilingSpacing,
-    /// The splits that the user changed in each workspace and monitor.
-    splits: HashMap<(u128, Rect), Vec<Split>>,
+    /// How the windows of each workspace and monitor are placed.
+    layouts: HashMap<(u128, isize), Layout>,
     drag: Option<Drag>,
 }
 
@@ -166,51 +154,88 @@ impl Tiler {
     /// For a workspace that is no longer tiled. Its windows stay where they are.
     pub fn forget_workspace(&mut self, workspace: u128) {
         self.workspaces.remove(&workspace);
-        self.forget_splits(workspace);
+        self.layouts.retain(|(other, _), _| *other != workspace);
     }
 
-    fn forget_splits(&mut self, workspace: u128) {
-        self.splits.retain(|(other, _), _| *other != workspace);
+    /// Monitors of a workspace with their layouts.
+    fn monitors(&self, workspace: u128) -> impl Iterator<Item = (isize, &Layout)> {
+        self.layouts
+            .iter()
+            .filter(move |((other, _), _)| *other == workspace)
+            .map(|((_, monitor), layout)| (*monitor, layout))
     }
 
-    fn tiles(&self, workspace: u128, area: Rect, count: usize) -> Vec<Rect> {
-        let splits = self.splits.get(&(workspace, area));
-        fibonacci(
-            area,
-            count,
-            self.spacing,
-            splits.map_or(&[], |splits| splits),
-        )
+    fn screen(&self, monitor: isize) -> Option<Screen<'static>> {
+        Some(Screen {
+            area: window::work_area(monitor)?,
+            spacing: self.spacing,
+            is_shown: &window::is_shown,
+        })
+    }
+
+    /// Visible windows of a workspace.
+    fn slots(&self, workspace: u128) -> Vec<Slot> {
+        self.monitors(workspace)
+            .filter_map(|(monitor, layout)| Some((monitor, layout.places(&self.screen(monitor)?))))
+            .flat_map(|(monitor, places)| {
+                places.into_iter().map(move |(hwnd, place)| Slot {
+                    hwnd,
+                    monitor,
+                    place,
+                })
+            })
+            .collect()
+    }
+
+    fn is_enlarged(&self, workspace: u128, hwnd: isize) -> bool {
+        self.workspaces
+            .get(&workspace)
+            .into_iter()
+            .flatten()
+            .any(|tile| tile.hwnd == hwnd && is_enlarged_by_user(tile))
+    }
+
+    /// Returns the windows that Windows does not let BGWM move.
+    fn place_windows(&self, workspace: u128, dragged: Option<isize>) -> HashSet<isize> {
+        self.slots(workspace)
+            .into_iter()
+            .filter(|slot| {
+                dragged != Some(slot.hwnd)
+                    && !self.is_enlarged(workspace, slot.hwnd)
+                    && !window::place(slot.hwnd, slot.place)
+            })
+            .map(|slot| slot.hwnd)
+            .collect()
+    }
+
+    /// Adds new windows to the layout of their monitor and takes out those that left.
+    fn update_layouts(&mut self, workspace: u128) {
+        let Some(tiles) = self.workspaces.get_mut(&workspace) else {
+            return;
+        };
+        let mut monitors: HashMap<isize, Vec<isize>> = HashMap::new();
+        for tile in tiles.iter().filter(|tile| window::is_open(tile.hwnd)) {
+            let windows = monitors.entry(window::monitor(tile.hwnd)).or_default();
+            windows.push(tile.hwnd);
+        }
+        self.layouts
+            .retain(|(other, monitor), _| *other != workspace || monitors.contains_key(monitor));
+        let mut order = Vec::new();
+        for (monitor, windows) in monitors {
+            let layout = self.layouts.entry((workspace, monitor)).or_default();
+            layout.update(&windows);
+            order.extend(layout.windows());
+        }
+        // If the monitors change, the layouts are made again in this order.
+        tiles.sort_by_key(|tile| order.iter().position(|hwnd| *hwnd == tile.hwnd));
     }
 
     /// The user started to move or resize a window of the current workspace.
     pub fn drag_started(&mut self, workspace: u128, hwnd: isize) {
         self.drag = None;
-        let tiles = self.workspaces.get(&workspace).map_or(&[][..], |t| t);
-        let monitors = by_monitor(tiles);
-        let slots: Vec<_> = monitors
-            .iter()
-            .flat_map(|(area, tiles)| {
-                let places = self.tiles(workspace, *area, tiles.len());
-                tiles
-                    .iter()
-                    .zip(places)
-                    .map(|(tile, place)| (tile, *area, place))
-            })
-            .filter(|(tile, ..)| tile.hwnd == hwnd || !is_enlarged_by_user(tile))
-            .map(|(tile, area, place)| Slot {
-                hwnd: tile.hwnd,
-                area,
-                place,
-            })
-            .collect();
-        let Some(own) = slots.iter().position(|slot| slot.hwnd == hwnd) else {
-            return;
-        };
-        let Some((area, tiles)) = monitors
-            .into_iter()
-            .find(|(_, tiles)| tiles.iter().any(|tile| tile.hwnd == hwnd))
-        else {
+        let mut slots = self.slots(workspace);
+        slots.retain(|slot| slot.hwnd == hwnd || !self.is_enlarged(workspace, slot.hwnd));
+        let Some(own) = slots.iter().find(|slot| slot.hwnd == hwnd) else {
             return;
         };
         let Some(bounds) = window::visible_bounds(hwnd) else {
@@ -219,18 +244,15 @@ impl Tiler {
         self.drag = Some(Drag {
             hwnd,
             workspace,
-            area,
-            windows: tiles.iter().map(|tile| tile.hwnd).collect(),
+            monitor: own.monitor,
             bounds,
-            splits: self
-                .splits
-                .get(&(workspace, area))
-                .cloned()
-                .unwrap_or_default(),
+            layouts: self
+                .monitors(workspace)
+                .map(|(monitor, layout)| (monitor, layout.clone()))
+                .collect(),
             moved: false,
             last: bounds,
             slots,
-            own,
             goal: Goal::Stay,
             highlight: None,
         });
@@ -239,65 +261,43 @@ impl Tiler {
     /// The other windows follow the one that is being resized, or make room for the one that is
     /// being moved.
     pub fn dragged(&mut self) {
-        let Some(drag) = &mut self.drag else {
+        let Some(mut drag) = self.drag.take() else {
             return;
         };
-        let Some(index) = drag.windows.iter().position(|hwnd| *hwnd == drag.hwnd) else {
-            return;
-        };
-        let Some(bounds) = window::visible_bounds(drag.hwnd) else {
-            return;
-        };
-        drag.moved |= is_move(drag.bounds, bounds);
-        let stepped = std::mem::replace(&mut drag.last, bounds) != bounds;
-        if drag.moved {
-            if stepped {
-                self.follow_move();
+        if let Some(bounds) = window::visible_bounds(drag.hwnd) {
+            drag.moved |= is_move(drag.bounds, bounds);
+            let stepped = std::mem::replace(&mut drag.last, bounds) != bounds;
+            if stepped && drag.moved {
+                self.follow_move(&mut drag);
+            } else if stepped {
+                self.follow_resize(&drag);
             }
-            return;
         }
-        let Some(drag) = &self.drag else {
+        self.drag = Some(drag);
+    }
+
+    fn follow_resize(&mut self, drag: &Drag) {
+        let key = (drag.workspace, drag.monitor);
+        let (Some(before), Some(now), Some(screen)) = (
+            drag.layouts.get(&drag.monitor),
+            self.layouts.get(&key),
+            self.screen(drag.monitor),
+        ) else {
             return;
         };
         // Windows opened or closed meanwhile change what each edge means.
-        let tiles = self.workspaces.get(&drag.workspace).map_or(&[][..], |t| t);
-        let same_windows = by_monitor(tiles).iter().any(|(area, tiles)| {
-            *area == drag.area && tiles.iter().map(|tile| &tile.hwnd).eq(&drag.windows)
-        });
-        if !same_windows || window::is_maximized(drag.hwnd) {
+        if before.windows() != now.windows() || window::is_maximized(drag.hwnd) {
             return;
         }
-
-        let mut splits = drag.splits.clone();
-        resize(
-            drag.area,
-            drag.windows.len(),
-            self.spacing,
-            &mut splits,
-            index,
-            (drag.bounds, bounds),
-        );
-        let key = (drag.workspace, drag.area);
-        if self.splits.get(&key).map_or(&[][..], |splits| splits) == splits {
-            return;
-        }
-        self.splits.insert(key, splits);
-
-        let targets = self.tiles(drag.workspace, drag.area, drag.windows.len());
-        for tile in tiles {
-            let index = drag.windows.iter().position(|hwnd| *hwnd == tile.hwnd);
-            if let Some(index) = index {
-                if tile.hwnd != drag.hwnd && !is_enlarged_by_user(tile) {
-                    window::place(tile.hwnd, targets[index]);
-                }
-            }
+        let mut layout = before.clone();
+        layout.resize(drag.hwnd, (drag.bounds, drag.last), &screen);
+        if layout != *now {
+            self.layouts.insert(key, layout);
+            self.place_windows(drag.workspace, Some(drag.hwnd));
         }
     }
 
-    fn follow_move(&mut self) {
-        let Some(drag) = &self.drag else {
-            return;
-        };
+    fn follow_move(&mut self, drag: &mut Drag) {
         // Back at the start: undone with Esc.
         let goal = if drag.last == drag.bounds {
             Goal::Stay
@@ -305,107 +305,83 @@ impl Tiler {
             let Some(cursor) = window::cursor() else {
                 return;
             };
-            match slot_at(&drag.slots, cursor) {
-                Some(slot) => drag.goal_over(slot, cursor),
-                // Between two tiles nothing changes.
-                None => {
-                    let area = window::work_area_at(cursor);
-                    let has_tiles = drag.slots.iter().any(|slot| Some(slot.area) == area);
-                    if has_tiles {
-                        drag.goal
-                    } else {
-                        Goal::Leave
-                    }
-                }
-            }
+            self.goal_at(drag, cursor)
         };
-        self.set_goal(goal);
+        if goal != drag.goal {
+            drag.goal = goal;
+            self.apply_goal(drag);
+        }
 
-        let place = self
-            .drag_places()
-            .get(self.drag.as_ref().map_or(0, |drag| drag.own))
-            .copied();
-        let Some(drag) = &mut self.drag else {
-            return;
-        };
         // A window alone has nowhere else to go.
         if drag.highlight.is_none() && drag.slots.len() > 1 {
             drag.highlight = Highlight::new()
                 .inspect_err(|e| debug!("cannot show where the window will go: {e}"))
                 .ok();
         }
+        let place = self.goal_place(drag);
         if let Some(highlight) = &mut drag.highlight {
-            highlight.show(place.filter(|_| goal != Goal::Leave));
+            highlight.show(place);
         }
+    }
+
+    fn goal_at(&self, drag: &Drag, cursor: (i32, i32)) -> Goal {
+        let Some(slot) = drag.slots.iter().find(|slot| slot.place.contains(cursor)) else {
+            // Between two tiles nothing changes.
+            let monitor = window::monitor_at(cursor);
+            return if drag.layouts.contains_key(&monitor) {
+                drag.goal
+            } else {
+                Goal::Leave
+            };
+        };
+        let split = self.screen(drag.monitor).and_then(|screen| {
+            let layout = drag.layouts.get(&drag.monitor)?;
+            layout.direction_between(drag.hwnd, slot.hwnd, &screen)
+        });
+        slot.goal(drag.hwnd, split, cursor)
+    }
+
+    /// Where the dragged window goes when released.
+    fn goal_place(&self, drag: &Drag) -> Option<Rect> {
+        self.slots(drag.workspace)
+            .into_iter()
+            .find(|slot| slot.hwnd == drag.hwnd && drag.goal != Goal::Leave)
+            .map(|slot| slot.place)
     }
 
     /// Changes the layout as if the window had been released, always from how it was at the start.
-    fn set_goal(&mut self, goal: Goal) {
-        let Some(drag) = &mut self.drag else {
-            return;
-        };
-        let previous = std::mem::replace(&mut drag.goal, goal);
-        if previous == goal {
-            return;
-        }
-        if let Some(tiles) = self.workspaces.get_mut(&drag.workspace) {
-            for goal in [previous, goal] {
-                if let Goal::Swap(slot) = goal {
-                    swap(tiles, drag.hwnd, drag.slots[slot].hwnd);
-                }
-            }
-        }
-        let mut splits = drag.splits.clone();
-        if let Goal::Flip(index) = goal {
-            flip(&mut splits, index);
-        }
-        self.splits.insert((drag.workspace, drag.area), splits);
-
-        let places = self.drag_places();
-        if let Some(drag) = &self.drag {
-            for (slot, place) in drag.slots.iter().zip(places) {
-                if slot.hwnd != drag.hwnd {
-                    window::place(slot.hwnd, place);
-                }
-            }
-        }
-    }
-
-    /// Where the window of each slot goes with the current goal.
-    fn drag_places(&self) -> Vec<Rect> {
-        let Some(drag) = &self.drag else {
-            return Vec::new();
-        };
-        let mut places: Vec<_> = drag.slots.iter().map(|slot| slot.place).collect();
+    fn apply_goal(&mut self, drag: &Drag) {
+        let mut layouts = drag.layouts.clone();
         match drag.goal {
             Goal::Stay | Goal::Leave => {}
-            Goal::Swap(other) => places.swap(drag.own, other),
-            Goal::Flip(_) => {
-                let tiles = self.tiles(drag.workspace, drag.area, drag.windows.len());
-                for (hwnd, tile) in drag.windows.iter().zip(tiles) {
-                    if let Some(slot) = drag.slots.iter().position(|slot| slot.hwnd == *hwnd) {
-                        places[slot] = tile;
-                    }
+            Goal::Divide(target, direction) => {
+                if let (Some(layout), Some(screen)) =
+                    (layouts.get_mut(&drag.monitor), self.screen(drag.monitor))
+                {
+                    layout.divide(target, drag.hwnd, direction, &screen);
                 }
             }
+            Goal::Swap(other) => swap(&mut layouts, drag.hwnd, other),
         }
-        places
+        for (monitor, layout) in layouts {
+            self.layouts.insert((drag.workspace, monitor), layout);
+        }
+        self.place_windows(drag.workspace, Some(drag.hwnd));
     }
 
-    /// A moved window goes to the highlighted slot. Any other goes to its exact place the next time
-    /// the windows are arranged.
+    /// A moved window goes to the highlighted place. Any other goes to its exact place the next
+    /// time the windows are arranged.
     pub fn drag_ended(&mut self) {
         self.dragged();
-        let places = self.drag_places();
         let Some(drag) = self.drag.take() else {
             return;
         };
         if !drag.moved || window::is_maximized(drag.hwnd) {
             return;
         }
-        if drag.goal != Goal::Leave {
+        if let Some(place) = self.goal_place(&drag) {
             // Where a window is decides its monitor, so it must be there before arranging.
-            window::place(drag.hwnd, places[drag.own]);
+            window::place(drag.hwnd, place);
         }
     }
 
@@ -428,20 +404,22 @@ impl Tiler {
         {
             return;
         }
-        let Some(area) = window::work_area(hwnd) else {
+        let monitor = window::monitor(hwnd);
+        let Some(screen) = self.screen(monitor) else {
             return;
         };
-        let neighbors = self
-            .workspaces
-            .get(&workspace)
-            .into_iter()
-            .flatten()
-            .filter(|tile| {
-                window::is_shown(tile.hwnd) && window::work_area(tile.hwnd) == Some(area)
-            })
-            .count();
-        if let Some(target) = self.tiles(workspace, area, neighbors + 1).last() {
-            window::place(hwnd, *target);
+        let mut layout = self
+            .layouts
+            .get(&(workspace, monitor))
+            .cloned()
+            .unwrap_or_default();
+        layout.push(hwnd);
+        let places = layout.places(&Screen {
+            is_shown: &|other| other == hwnd || window::is_shown(other),
+            ..screen
+        });
+        if let Some((_, place)) = places.into_iter().find(|(other, _)| *other == hwnd) {
+            window::place(hwnd, place);
         }
     }
 
@@ -473,71 +451,28 @@ impl Tiler {
             !first_windows.is_later(hwnd)
                 && belongs_to_current_workspace(hwnd, appeared.contains_key(&hwnd))
         };
-        let mut tiles = self.workspaces.remove(&workspace).unwrap_or_default();
+        let tiles = self.workspaces.entry(workspace).or_default();
         update(
-            &mut tiles,
+            tiles,
             |hwnd| is_window_valid(hwnd) && belongs(hwnd),
             &tileable_windows(open, &self.refused, belongs),
         );
 
-        for ((_, area), splits) in self
-            .splits
-            .iter_mut()
-            .filter(|((other, _), _)| *other == workspace)
-        {
-            let open = tiles
-                .iter()
-                .filter(|tile| {
-                    window::is_open(tile.hwnd) && window::work_area(tile.hwnd) == Some(*area)
-                })
-                .count();
-            forget_unused_splits(splits, open);
-        }
-
         let dragged = self.drag.as_ref().map(|drag| drag.hwnd);
         loop {
-            let mut refused = HashSet::new();
-            for (area, tiles) in by_monitor(&tiles) {
-                let targets = self.tiles(workspace, area, tiles.len());
-                for (tile, target) in tiles.iter().zip(targets) {
-                    if dragged != Some(tile.hwnd)
-                        && !is_enlarged_by_user(tile)
-                        && !window::place(tile.hwnd, target)
-                    {
-                        refused.insert(tile.hwnd);
-                    }
-                }
-            }
+            self.update_layouts(workspace);
+            let refused = self.place_windows(workspace, dragged);
             if refused.is_empty() {
                 break;
             }
             // The others share the space of these.
             debug!("windows that cannot be tiled: {refused:?}");
-            tiles.retain(|tile| !refused.contains(&tile.hwnd));
+            if let Some(tiles) = self.workspaces.get_mut(&workspace) {
+                tiles.retain(|tile| !refused.contains(&tile.hwnd));
+            }
             self.refused.extend(refused);
         }
-        self.workspaces.insert(workspace, tiles);
     }
-}
-
-/// A window that opens after another was closed starts with half of the split.
-fn forget_unused_splits(splits: &mut Vec<Split>, windows: usize) {
-    splits.truncate(windows.saturating_sub(1));
-}
-
-/// Visible windows of each monitor, in layout order, with the work area of the monitor.
-fn by_monitor(tiles: &[Tile]) -> Vec<(Rect, Vec<Tile>)> {
-    let mut monitors: Vec<(Rect, Vec<Tile>)> = Vec::new();
-    for tile in tiles.iter().filter(|tile| window::is_shown(tile.hwnd)) {
-        let Some(area) = window::work_area(tile.hwnd) else {
-            continue;
-        };
-        match monitors.iter_mut().find(|(other, _)| *other == area) {
-            Some((_, tiles)) => tiles.push(*tile),
-            None => monitors.push((area, vec![*tile])),
-        }
-    }
-    monitors
 }
 
 /// Maximized or in full screen. The window keeps its place for when it comes back.
@@ -552,32 +487,10 @@ fn belongs_to_current_workspace(hwnd: isize, just_appeared: bool) -> bool {
         && !virtual_desktop::is_on_all_workspaces(hwnd)
 }
 
-/// Whether the mouse is in the half of `place` that is closer to the dragged window, which comes
-/// from the left or from above if it is `before`.
-fn is_in_near_half(place: Rect, (x, y): (i32, i32), side_by_side: bool, before: bool) -> bool {
-    let (position, start, end) = if side_by_side {
-        (x, place.left, place.right)
-    } else {
-        (y, place.top, place.bottom)
-    };
-    (position < start + (end - start) / 2) == before
-}
-
-fn flip(splits: &mut Vec<Split>, index: usize) {
-    if splits.len() <= index {
-        splits.resize(index + 1, Split::default());
-    }
-    splits[index].flipped ^= true;
-}
-
-fn slot_at(slots: &[Slot], point: (i32, i32)) -> Option<usize> {
-    slots.iter().position(|slot| slot.place.contains(point))
-}
-
-fn swap(tiles: &mut [Tile], one: isize, other: isize) {
-    let position = |hwnd| tiles.iter().position(|tile| tile.hwnd == hwnd);
-    if let (Some(one), Some(other)) = (position(one), position(other)) {
-        tiles.swap(one, other);
+/// Two windows exchange places, on the same monitor or not.
+fn swap(layouts: &mut HashMap<isize, Layout>, one: isize, other: isize) {
+    for layout in layouts.values_mut() {
+        layout.swap(one, other);
     }
 }
 
@@ -645,85 +558,46 @@ mod tests {
     }
 
     #[test]
-    fn slot_under_the_mouse() {
-        let rect = |left, right| Rect {
-            left,
-            top: 0,
-            right,
-            bottom: 100,
+    fn half_under_the_mouse_decides_between_swapping_and_dividing() {
+        let slot = Slot {
+            hwnd: 1,
+            monitor: 1,
+            place: Rect {
+                left: 0,
+                top: 0,
+                right: 800,
+                bottom: 800,
+            },
         };
-        let slots = [(1, rect(0, 100)), (2, rect(110, 200))].map(|(hwnd, place)| Slot {
-            hwnd,
-            area: rect(0, 200),
-            place,
-        });
-        let at = |x| slot_at(&slots, (x, 50));
-        assert_eq!([at(99), at(105), at(110)], [Some(0), None, Some(1)]);
+        let (side_by_side, stacked) = (Direction::SideBySide, Direction::Stacked);
+        let goal = |split, cursor| slot.goal(2, split, cursor);
+        // Next to each other: only the height counts.
+        for x in [10, 790] {
+            assert_eq!(goal(Some(side_by_side), (x, 390)), Goal::Swap(1));
+            assert_eq!(goal(Some(side_by_side), (x, 410)), Goal::Divide(1, stacked));
+        }
+        // One above the other: only the side counts.
+        for y in [10, 790] {
+            assert_eq!(goal(Some(stacked), (390, y)), Goal::Swap(1));
+            assert_eq!(goal(Some(stacked), (410, y)), Goal::Divide(1, side_by_side));
+        }
+        assert_eq!(goal(None, (790, 790)), Goal::Swap(1));
+        assert_eq!(slot.goal(1, None, (790, 790)), Goal::Stay);
     }
 
     #[test]
-    fn near_half_flips_and_far_half_swaps() {
-        let side = |left, right| Rect {
-            left,
-            top: 0,
-            right,
-            bottom: 100,
+    fn swapping_within_and_between_monitors() {
+        let layout = |windows: &[isize]| {
+            let mut layout = Layout::default();
+            layout.update(windows);
+            layout
         };
-        let slots = [(1, side(0, 100)), (2, side(100, 200))].map(|(hwnd, place)| Slot {
-            hwnd,
-            area: side(0, 200),
-            place,
-        });
-        let drag = |own: usize| Drag {
-            hwnd: slots[own].hwnd,
-            workspace: 1,
-            area: side(0, 200),
-            windows: vec![1, 2],
-            bounds: slots[own].place,
-            splits: Vec::new(),
-            moved: true,
-            last: slots[own].place,
-            slots: slots.to_vec(),
-            own,
-            goal: Goal::Stay,
-            highlight: None,
-        };
-        let goals = |own, slot, x: [i32; 2]| x.map(|x| drag(own).goal_over(slot, (x, 50)));
-        assert_eq!(goals(0, 1, [140, 160]), [Goal::Flip(0), Goal::Swap(1)]);
-        assert_eq!(goals(1, 0, [60, 40]), [Goal::Flip(0), Goal::Swap(0)]);
-        assert_eq!(goals(0, 0, [10, 90]), [Goal::Stay; 2]);
-
-        let mut stacked = drag(0);
-        flip(&mut stacked.splits, 0);
-        // Now only the height counts.
-        assert_eq!(stacked.goal_over(1, (190, 10)), Goal::Flip(0));
-        assert_eq!(stacked.goal_over(1, (110, 90)), Goal::Swap(1));
-    }
-
-    #[test]
-    fn swapping_changes_only_those_two() {
-        let mut tiles = Vec::new();
-        update(&mut tiles, |_| true, &[1, 2, 3]);
-        swap(&mut tiles, 1, 3);
-        assert_eq!(order(&tiles), [3, 2, 1]);
-        swap(&mut tiles, 1, 9);
-        assert_eq!(order(&tiles), [3, 2, 1]);
-    }
-
-    #[test]
-    fn closing_a_window_forgets_only_the_last_split() {
-        let [first, second] = [0.7, 0.3].map(|share| Split {
-            share,
-            ..Split::default()
-        });
-        let mut splits = vec![first, second];
-        forget_unused_splits(&mut splits, 3);
-        assert_eq!(splits, [first, second]);
-        forget_unused_splits(&mut splits, 2);
-        assert_eq!(splits, [first]);
-        forget_unused_splits(&mut splits, 1);
-        assert!(splits.is_empty());
-        forget_unused_splits(&mut splits, 0);
+        let mut layouts = HashMap::from([(1, layout(&[1, 2])), (2, layout(&[3]))]);
+        swap(&mut layouts, 1, 2);
+        assert_eq!(layouts[&1].windows(), [2, 1]);
+        swap(&mut layouts, 1, 3);
+        assert_eq!(layouts[&1].windows(), [2, 3]);
+        assert_eq!(layouts[&2].windows(), [1]);
     }
 
     #[test]

@@ -160,7 +160,7 @@ Each step is committed and tested by the user before the next one starts. Detail
 - [x] Step 2: outer spacing (around the block) and inner spacing (between windows)
 - [x] Step 2b: resizing a tiled window with the mouse resizes its neighbors
 - [x] Step 3: dragging a window onto another swaps them
-- [x] Step 3b: dragging a window into the near half of another flips their split between side by side and stacked
+- [x] Step 3b: dragging a window over the lower (or right) half of another divides that one
 - [ ] Step 4: list of window hotkeys with defaults; first one switches a window between floating and tiled
 - [ ] Step 5: hotkeys to move a window to another place in the layout and to flip its split
 - [ ] Step 6: floating windows always in front of tiled ones, even without the focus

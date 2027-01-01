@@ -71,15 +71,20 @@ pub fn is_maximized(hwnd: isize) -> bool {
     unsafe { IsZoomed(handle(hwnd)) }.as_bool()
 }
 
-/// The part of the window's monitor that is not covered by the taskbar.
-pub fn work_area(hwnd: isize) -> Option<Rect> {
-    // SAFETY: always returns a monitor, as asked by the flag.
-    monitor_work_area(unsafe { MonitorFromWindow(handle(hwnd), MONITOR_DEFAULTTONEAREST) })
+/// The part of the monitor that is not covered by the taskbar.
+pub fn work_area(monitor: isize) -> Option<Rect> {
+    monitor_work_area(HMONITOR(monitor as *mut _))
 }
 
-pub fn work_area_at((x, y): (i32, i32)) -> Option<Rect> {
+/// Handle of the monitor with most of the window. For a minimized one, where it will be restored.
+pub fn monitor(hwnd: isize) -> isize {
     // SAFETY: always returns a monitor, as asked by the flag.
-    monitor_work_area(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
+    unsafe { MonitorFromWindow(handle(hwnd), MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
+
+pub fn monitor_at((x, y): (i32, i32)) -> isize {
+    // SAFETY: always returns a monitor, as asked by the flag.
+    unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) }.0 as isize
 }
 
 /// Whether the user is still moving or resizing it.

@@ -61,10 +61,11 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Three tiles: same with the edge between the two stacked ones, and with a corner. Esc during the drag undoes it.
 - [ ] Resize two tiles, close one and open it again: the split is back in the middle. Same with a program that closes to the tray.
 - [ ] Drag an edge next to the border of the screen: it returns to its place when released.
-- [ ] Two tiles side by side: drag one into the near half of the other. They become stacked at once, and the border shows it. Drag again the same way: side by side again. Same from either window.
-- [ ] Three tiles: dragging the first into the near half of another inverts the whole layout; with the last two, only their split.
+- [ ] Two tiles side by side: drag one over the lower half of the other. They become stacked at once, with the dragged one below, and the border shows it. Over the upper half they swap. Same from either window.
+- [ ] Two stacked tiles: over the right half they become side by side, over the left half they swap.
+- [ ] Three tiles: drag the last over the lower half of the first. Only the first block is divided.
 - [ ] With two stacked tiles, close one and open it again: they are side by side.
-- [ ] Drag a tile by its title over the far half of another one: that one moves at once to the free place, and a border in the accent color shows where the dragged one will go. Going on to a third tile, the second goes back. On release the window goes to the border and the border disappears.
+- [ ] Drag a tile by its title over the half of another that swaps: that one moves at once to the free place, and a border in the accent color shows where the dragged one will go. Going on to a third tile, the second goes back. On release the window goes to the border and the border disappears.
 - [ ] Drag the only tile of a workspace: no border appears, and it goes back on release.
 - [ ] Drag a tile over another and back to its own place, or press Esc: everything goes back.
 - [ ] With two monitors, drop a tile on one of the other monitor: they swap. On an empty monitor, it stays there.
