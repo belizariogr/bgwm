@@ -37,8 +37,9 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - **The layout is a tree of splits, one per workspace and monitor**, so that any block can be divided
   (user). A new window divides the last one, which gives the Fibonacci layout. A plain list of
   windows could only divide the last block.
-- **Each split knows whether it breaks the alternation**, not its direction. So closing a window leaves the
-  others as if it had never been opened.
+- **A split made by dragging keeps the direction the user chose.** The others have the opposite of the split
+  around them, so closing a window leaves them as if it had never been opened. Rejected: storing that
+  a split is flipped, as its meaning changed when a window around it was minimized.
 - **Resizing a tile with the mouse resizes its neighbors, during the drag** (user). Each split keeps the
   share of its first part, 10 to 90%. The dragged window is left to the user and goes to its exact
   place when released.
@@ -64,7 +65,12 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
     side, and the whole highest quarter when stacked, as they inverted when the user only wanted to swap.
 - **Windows of different monitors only swap**, as they have no split in common.
 - **Moving changes two opposite edges, and resizing never does.** That tells them apart, as Windows
-  sends the same events for both.
+  sends the same events for both. The first step decides, as Windows may stretch a resized window to the
+  full height on release.
+- **A dropped window counts as on the monitor of its new place for up to a second**, and a resized one on
+  its own, as windows are placed without waiting for them.
+- **A window is asked again when its place changes, even if it is there**: a slow program may still have to
+  follow the previous request.
 - **New windows go last.** When a workspace is tiled for the first time, the last used goes first.
 - **Minimized, maximized and full screen windows keep their place in the order.** The space of a
   minimized one is shared by the others. A maximized or full screen one is left alone until restored.

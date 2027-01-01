@@ -68,6 +68,8 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Drag a tile by its title straight over another one: that one moves at once to the free place, and a border in the accent color shows where the dragged one will go. Going on to a third tile, the second goes back. On release the window goes to the border and the border disappears.
 - [ ] Drag the only tile of a workspace: no border appears, and it goes back on release.
 - [ ] Drag a tile over another and back to its own place, or press Esc: everything goes back.
+- [ ] With spacing 0, pull the top edge of a tile in the middle of a column to the top of the screen: it is resized and no windows are swapped.
+- [ ] With two monitors, pull an outer edge far into the other monitor: the tile goes back. Drop a tile on a monitor with only minimized windows: it stays there.
 - [ ] With two monitors, drop a tile on one of the other monitor: they swap. On an empty monitor, it stays there.
 - [ ] Change both values of **Spacing** and save: the open windows move at once, with the same space on every side and between windows. With 0 they touch each other and the edges.
 - [ ] With spacing, open a new window: it appears in its place without a jump.

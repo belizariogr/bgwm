@@ -78,21 +78,16 @@ enum Node {
 struct Split {
     /// Size of the first part, from 0 to 1.
     share: f64,
-    /// A split has the other direction than the one around it. This one has the same, and those
-    /// inside alternate from here.
-    flipped: bool,
+    /// Chosen by the user. Otherwise it is the other one than that of the split around it.
+    chosen: Option<Direction>,
     first: Node,
     second: Node,
 }
 
 impl Split {
-    /// `expected` is the direction it has if not flipped.
+    /// `expected` is the direction it has if the user did not choose one.
     fn direction(&self, expected: Direction) -> Direction {
-        if self.flipped {
-            expected.other()
-        } else {
-            expected
-        }
+        self.chosen.unwrap_or(expected)
     }
 
     fn parts(&self, area: Rect, direction: Direction, gap: u32) -> (Rect, Rect) {
@@ -139,7 +134,7 @@ impl Layout {
         while let Node::Split(split) = last {
             last = &mut split.second;
         }
-        last.split(hwnd, false);
+        last.split(hwnd, None);
     }
 
     /// The other part of its split takes the space.
@@ -166,30 +161,14 @@ impl Layout {
     }
 
     /// Takes `hwnd` from its place and gives it the second half of `target`.
-    pub fn divide(&mut self, target: isize, hwnd: isize, direction: Direction, screen: &Screen) {
+    pub fn divide(&mut self, target: isize, hwnd: isize, direction: Direction) {
         if target == hwnd {
             return;
         }
         self.remove(hwnd);
-        let Some(expected) = self.expected_direction(target, screen) else {
-            return;
-        };
         if let Some(target) = self.0.as_mut().and_then(|root| root.find(target)) {
-            target.split(hwnd, direction != expected);
+            target.split(hwnd, Some(direction));
         }
-    }
-
-    /// Direction that a split in the place of this window would have.
-    fn expected_direction(&self, hwnd: isize, screen: &Screen) -> Option<Direction> {
-        let mut node = self.0.as_ref().filter(|root| root.contains(hwnd))?;
-        let mut expected = FIRST_DIRECTION;
-        while let Node::Split(split) = node {
-            if split.is_visible(screen) {
-                expected = split.direction(expected).other();
-            }
-            node = split.part_with(hwnd).0;
-        }
-        Some(expected)
     }
 
     /// Direction of the split between two visible windows.
@@ -229,19 +208,27 @@ impl Layout {
 
     /// The user moved edges of a window from `from` to `to`.
     pub fn resize(&mut self, hwnd: isize, (from, to): (Rect, Rect), screen: &Screen) {
-        let Some(root) = self.0.as_mut().filter(|root| root.contains(hwnd)) else {
+        // The window may be larger than its place, so the edges that did not move come from there.
+        let place = self
+            .places(screen)
+            .into_iter()
+            .find(|(other, _)| *other == hwnd);
+        let (Some((_, place)), Some(root)) = (place, self.0.as_mut()) else {
             return;
         };
         let area = screen.area.shrink(screen.spacing.outer);
         for direction in [Direction::SideBySide, Direction::Stacked] {
-            if from.range(direction) != to.range(direction) {
-                root.resize(
-                    hwnd,
-                    to.range(direction),
-                    direction,
-                    (area, FIRST_DIRECTION),
-                    screen,
+            let (from, to, place) = (
+                from.range(direction),
+                to.range(direction),
+                place.range(direction),
+            );
+            if from != to {
+                let edges = (
+                    if from.0 == to.0 { place.0 } else { to.0 },
+                    if from.1 == to.1 { place.1 } else { to.1 },
                 );
+                root.resize(hwnd, edges, direction, (area, FIRST_DIRECTION), screen);
             }
         }
     }
@@ -301,14 +288,14 @@ impl Node {
             Self::Split(split) => {
                 let Split {
                     share,
-                    flipped,
+                    chosen,
                     first,
                     second,
                 } = *split;
                 match (first.without(hwnd), second.without(hwnd)) {
                     (Some(first), Some(second)) => Some(Self::Split(Box::new(Split {
                         share,
-                        flipped,
+                        chosen,
                         first,
                         second,
                     }))),
@@ -319,11 +306,11 @@ impl Node {
     }
 
     /// Gives half of the space to a new window.
-    fn split(&mut self, hwnd: isize, flipped: bool) {
+    fn split(&mut self, hwnd: isize, chosen: Option<Direction>) {
         let first = std::mem::replace(self, Self::Window(hwnd));
         *self = Self::Split(Box::new(Split {
             share: 0.5,
-            flipped,
+            chosen,
             first,
             second: Self::Window(hwnd),
         }));
@@ -550,7 +537,7 @@ mod tests {
     #[test]
     fn with_one_window_left_everything_starts_again() {
         let mut two = layout(2);
-        two.divide(1, 2, Stacked, &plain());
+        two.divide(1, 2, Stacked);
         two.update(&[1]);
         two.update(&[1, 2]);
         assert_eq!(two, layout(2));
@@ -559,7 +546,7 @@ mod tests {
     #[test]
     fn hidden_window_keeps_its_place() {
         let mut two = layout(3);
-        two.divide(1, 2, Stacked, &plain());
+        two.divide(1, 2, Stacked);
         let hidden = Screen {
             is_shown: &|hwnd| hwnd != 1,
             ..plain()
@@ -585,14 +572,14 @@ mod tests {
         // Either one goes to the second half of the other.
         for (target, hwnd) in [(1, 2), (2, 1)] {
             let mut two = layout(2);
-            two.divide(target, hwnd, Stacked, &plain());
+            two.divide(target, hwnd, Stacked);
             let stacked = [
                 (target, rect(0, 0, 1600, 400)),
                 (hwnd, rect(0, 400, 1600, 800)),
             ];
             assert_eq!(two.places(&plain()), stacked);
             assert_eq!(two.direction_between(1, 2, &plain()), Some(Stacked));
-            two.divide(target, hwnd, SideBySide, &plain());
+            two.divide(target, hwnd, SideBySide);
             assert_eq!(two.windows(), [target, hwnd]);
             assert_eq!(two.direction_between(1, 2, &plain()), Some(SideBySide));
         }
@@ -601,7 +588,7 @@ mod tests {
     #[test]
     fn dividing_any_block_changes_only_that_block() {
         let mut three = layout(3);
-        three.divide(1, 3, Stacked, &plain());
+        three.divide(1, 3, Stacked);
         assert_eq!(
             three.places(&plain()),
             [
@@ -616,9 +603,9 @@ mod tests {
     }
 
     #[test]
-    fn windows_after_a_flipped_split_alternate_from_it() {
+    fn windows_after_a_divided_block_alternate_from_it() {
         let mut two = layout(2);
-        two.divide(1, 2, Stacked, &plain());
+        two.divide(1, 2, Stacked);
         two.push(3);
         assert_eq!(
             rects(&two, &plain()),
@@ -674,9 +661,35 @@ mod tests {
     }
 
     #[test]
+    fn chosen_direction_stays_when_other_windows_hide_and_return() {
+        let mut three = layout(3);
+        three.divide(2, 3, Stacked);
+        for hidden in [0, 1] {
+            let screen = Screen {
+                is_shown: &|hwnd| hwnd != hidden,
+                ..plain()
+            };
+            assert_eq!(three.direction_between(2, 3, &screen), Some(Stacked));
+        }
+        three.remove(1);
+        assert_eq!(three.direction_between(2, 3, &plain()), Some(Stacked));
+    }
+
+    #[test]
+    fn resizing_ignores_the_other_edge_of_a_window_larger_than_its_place() {
+        let mut four = layout(4);
+        let from = rect(800, 400, 1300, 800);
+        let to = Rect { left: 700, ..from };
+        four.resize(3, (from, to), &plain());
+        let places = rects(&four, &plain());
+        assert_eq!(places[2], rect(700, 400, 1200, 800));
+        assert_eq!(places[3], rect(1200, 400, 1600, 800));
+    }
+
+    #[test]
     fn resizing_inside_a_divided_block() {
         let mut three = layout(3);
-        three.divide(1, 3, Stacked, &plain());
+        three.divide(1, 3, Stacked);
         let from = rect(0, 400, 800, 800);
         let to = rect(0, 300, 800, 800);
         three.resize(3, (from, to), &plain());

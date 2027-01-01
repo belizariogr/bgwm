@@ -136,8 +136,9 @@ fn monitor_work_area(monitor: HMONITOR) -> Option<Rect> {
 }
 
 /// Moves the window without activating it. Returns false if Windows does not allow it, which
-/// happens with programs that run as administrator when BGWM does not.
-pub fn place(hwnd: isize, target: Rect) -> bool {
+/// happens with programs that run as administrator when BGWM does not. With `is_moving` it is asked
+/// to move even if it is there, as it may still have to follow an earlier request.
+pub fn place(hwnd: isize, target: Rect, is_moving: bool) -> bool {
     let window = handle(hwnd);
     // SAFETY: plain calls on a handle that may be gone, which they tolerate.
     unsafe {
@@ -152,7 +153,7 @@ pub fn place(hwnd: isize, target: Rect) -> bool {
         let Some((outer, visible)) = bounds(window) else {
             return true;
         };
-        if visible == target {
+        if visible == target && !is_moving {
             return true;
         }
         let target = with_border(target, outer, visible);
@@ -272,7 +273,7 @@ mod tests {
                 assert!(is_resizable(hwnd) && is_shown(hwnd));
                 // The second pass corrects the border measured while restoring.
                 for _ in 0..2 {
-                    assert!(place(hwnd, target));
+                    assert!(place(hwnd, target, false));
                     pump();
                 }
                 assert!(!is_maximized(hwnd));
