@@ -122,9 +122,9 @@ struct Keys {
 
 impl Keys {
     fn action(&self, combo: KeyCombo) -> Option<&HotkeyAction> {
-        self.bindings.get(&combo).filter(|action| {
-            !(self.window_hotkeys_off && matches!(action, HotkeyAction::Window(_)))
-        })
+        self.bindings
+            .get(&combo)
+            .filter(|action| !(self.window_hotkeys_off && action.needs_tiles()))
     }
 
     /// `is_down` is the state of a key according to Windows, before this event.

@@ -75,6 +75,23 @@ pub fn is_process_elevated(pid: u32) -> Option<bool> {
     }
 }
 
+/// As the close button does, so the program may ask to save or stay open. Windows refuses it for
+/// programs that run as administrator when BGWM does not.
+pub fn close_window(hwnd: isize) -> windows::core::Result<()> {
+    use windows::Win32::Foundation::WPARAM;
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SC_CLOSE, WM_SYSCOMMAND};
+
+    // SAFETY: no preconditions; fails if the window is gone.
+    unsafe {
+        PostMessageW(
+            HWND(hwnd as *mut _),
+            WM_SYSCOMMAND,
+            WPARAM(SC_CLOSE as usize),
+            LPARAM(0),
+        )
+    }
+}
+
 pub fn is_window_valid(hwnd: isize) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 

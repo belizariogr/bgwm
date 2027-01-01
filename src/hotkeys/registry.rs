@@ -16,6 +16,13 @@ pub enum HotkeyAction {
     OpenStartMenu,
 }
 
+impl HotkeyAction {
+    /// Turned off in floating workspaces.
+    pub(super) fn needs_tiles(&self) -> bool {
+        matches!(self, Self::Window(command) if !command.works_without_tiles())
+    }
+}
+
 pub(super) type KeyCombo = (Modifiers, u16);
 
 pub(super) trait HotkeyApi {
@@ -80,7 +87,7 @@ impl Registry {
             return;
         }
         for binding in self.bindings.values_mut() {
-            if binding.is_window_hotkey() {
+            if binding.action.needs_tiles() {
                 if let Some(id) = binding.id.take() {
                     api.unregister(id);
                 }
@@ -92,7 +99,7 @@ impl Registry {
     pub fn claim(&mut self, api: &mut impl HotkeyApi) -> bool {
         let mut claimed = false;
         for (combo, binding) in &mut self.bindings {
-            if binding.id.is_some() || (self.window_hotkeys_off && binding.is_window_hotkey()) {
+            if binding.id.is_some() || (self.window_hotkeys_off && binding.action.needs_tiles()) {
                 continue;
             }
             let id = self.last_id + 1;
@@ -279,6 +286,8 @@ mod tests {
         assert!(win.id("Alt+Left").is_some());
 
         reg.set_window_hotkeys(&mut win, false);
+        assert!(HotkeyAction::Window(WindowCommand::Grow).needs_tiles());
+        assert!(!HotkeyAction::Window(WindowCommand::Close).needs_tiles());
         // Also after the timer and after saving the settings.
         for _ in 0..2 {
             assert!(!reg.claim(&mut win));

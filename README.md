@@ -73,6 +73,7 @@ Default bindings:
 | Select the tile to the left, right, above or below | `Win+arrow` |
 | Move tile to the left, right, up or down | `Win+Shift+arrow` |
 | Open the Start menu instead of `Win` alone (**Settings > Hotkeys > Start menu**) | none |
+| Close the focused window | `Win+W` |
 | Flip the split of a tile between side by side and stacked | `Win+Shift+O` |
 | Grow or shrink a tile | `Win+Shift++` / `Win+Shift+-` |
 

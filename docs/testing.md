@@ -100,6 +100,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] `Win+Shift+O` on a tile: it and its neighbor change between side by side and stacked. Alone it does nothing.
 - [ ] `Win+Shift++` and `Win+Shift+-` on a tile, with the keys of the main keyboard and of the number pad: it grows and shrinks a bit at each press, and its neighbor follows. Side by side only the width changes, stacked only the height.
 - [ ] In a floating workspace Windows gets those combos: `Win+arrow` snaps the window and `Win+Shift+Left/Right` moves it to the other monitor. Same with a combo that has no Win key, e.g. `Alt+Left` in a browser. Back in a tiled one they act on tiles again.
+- [ ] `Win+W`, in tiled and floating workspaces: the focused window closes, and one with unsaved work asks first. Held down it closes only one. On the desktop nothing happens, and the widgets do not open.
 - [ ] Change it in **Settings > Hotkeys > Application hotkeys**, or leave it empty: works after saving. With a hotkey already used, saving shows an error.
 - [ ] Add a program to **Tile only the first window**, e.g. WhatsApp: its main window is tiled and a call window floats with its own size. Same with the main window minimized or on another workspace.
 - [ ] List Notepad and open two windows (one process): the second floats. List `explorer.exe` and run `explorer.exe C:\Windows` twice (a process for each window): both are tiled.

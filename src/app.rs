@@ -24,9 +24,10 @@ use crate::tray::{
 use crate::virtual_desktop::switch_popup::SwitchPopupBlocker;
 use crate::virtual_desktop::{self, WORKSPACE_INDEX_BASE};
 use crate::window_tracking::{
-    enumerate_main_windows, existing_main_window_pids, find_main_window_for_executable,
-    full_process_image_path_for_pid, is_main_window, is_process_elevated, is_window_valid,
-    process_has_main_window, process_id_for_hwnd, AppWindowEvent, WindowWatcher,
+    close_window, enumerate_main_windows, existing_main_window_pids,
+    find_main_window_for_executable, full_process_image_path_for_pid, is_dialog, is_main_window,
+    is_process_elevated, is_window_valid, process_has_main_window, process_id_for_hwnd,
+    AppWindowEvent, WindowWatcher,
 };
 
 const ROUTE_RETRY_DELAYS: [Duration; 5] = [
@@ -571,6 +572,16 @@ impl BgwmApp {
         let Some(hwnd) = virtual_desktop::foreground_hwnd() else {
             return;
         };
+        if command == WindowCommand::Close {
+            let window = HWND(hwnd as *mut _);
+            // Not the desktop or the taskbar: closing those asks to shut down the computer.
+            if is_main_window(window) || is_dialog(window) {
+                if let Err(e) = close_window(hwnd) {
+                    warn!("failed to close the window: {e}");
+                }
+            }
+            return;
+        }
         // Asks Windows, as `current_workspace` may lag behind.
         let current = virtual_desktop::current_workspace_index()
             .and_then(|index| Ok((index, virtual_desktop::current_workspace_id()?)));
@@ -583,6 +594,7 @@ impl BgwmApp {
             }
         };
         match command {
+            WindowCommand::Close => return,
             WindowCommand::ToggleFloating => self.tiler.toggle_floating(workspace, hwnd),
             WindowCommand::Focus(side) => {
                 if let Some(next) = self.tiler.next_to(workspace, hwnd, side) {

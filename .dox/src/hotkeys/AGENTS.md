@@ -47,10 +47,14 @@ working for everything else.
   matters: freeing `Win+Shift+R` would also take `Win+R` from Explorer. That is why flipping a split is
   `Win+Shift+O`. Arrows cannot be freed, so they have no such effect.
 
+- **Closing the window is `Win+W`** (user), which takes the widgets key from Explorer, against the rule above.
+  It works in floating workspaces too. It asks as the close button does, so unsaved work is not lost, and
+  never reaches the desktop, where it would ask to shut down.
+
 - **`+` is a separator and also a key**: the last one of `Win++` is the key. A hotkey with `+` or `-`
   also works in the number pad, where they are other keys for Windows.
 
-- **In floating workspaces the combos of window hotkeys go to Windows**, as they would do nothing there
+- **In floating workspaces the combos of window hotkeys go to Windows, except closing**, as they would do nothing there
   and `Win+arrows` snap windows. The hook ignores them and their `RegisterHotKey` registration is released,
   or Windows would still send us the combo. The bindings stay: removing them would rewrite
   `DisabledHotkeys` at every switch.
