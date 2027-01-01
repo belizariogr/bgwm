@@ -268,8 +268,18 @@ impl Tiler {
             &tileable_windows(open, &self.refused, belongs),
         );
 
-        if tiles.is_empty() {
-            self.forget_shares(workspace);
+        for ((_, area), shares) in self
+            .shares
+            .iter_mut()
+            .filter(|((other, _), _)| *other == workspace)
+        {
+            let open = tiles
+                .iter()
+                .filter(|tile| {
+                    window::is_open(tile.hwnd) && window::work_area(tile.hwnd) == Some(*area)
+                })
+                .count();
+            forget_unused_splits(shares, open);
         }
 
         let dragged = self.drag.as_ref().map(|drag| drag.hwnd);
@@ -296,6 +306,11 @@ impl Tiler {
         }
         self.workspaces.insert(workspace, tiles);
     }
+}
+
+/// A window that opens after another was closed starts with half of the split.
+fn forget_unused_splits(shares: &mut Vec<f64>, windows: usize) {
+    shares.truncate(windows.saturating_sub(1));
 }
 
 /// Visible windows of each monitor, in layout order, with the work area of the monitor.
@@ -386,6 +401,18 @@ mod tests {
         // 1 is minimized: it is not among the open ones, but still belongs here.
         update(&mut tiles, |hwnd| hwnd != 2, &[3]);
         assert_eq!(order(&tiles), [1, 3]);
+    }
+
+    #[test]
+    fn closing_a_window_forgets_only_the_last_split() {
+        let mut shares = vec![0.7, 0.3];
+        forget_unused_splits(&mut shares, 3);
+        assert_eq!(shares, [0.7, 0.3]);
+        forget_unused_splits(&mut shares, 2);
+        assert_eq!(shares, [0.7]);
+        forget_unused_splits(&mut shares, 1);
+        assert!(shares.is_empty());
+        forget_unused_splits(&mut shares, 0);
     }
 
     #[test]

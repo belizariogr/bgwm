@@ -7,9 +7,9 @@ use windows::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, GetWindowRect, IsHungAppWindow, IsIconic, IsZoomed, SetWindowPos,
-    ShowWindow, GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
-    SW_SHOWNOACTIVATE, WS_THICKFRAME,
+    GetWindowLongPtrW, GetWindowRect, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed,
+    SetWindowPos, ShowWindow, GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+    SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_THICKFRAME,
 };
 
 use super::layout::Rect;
@@ -41,6 +41,13 @@ pub fn is_shown(hwnd: isize) -> bool {
     // SAFETY: no preconditions.
     virtual_desktop::is_window_user_visible(handle(hwnd))
         && !unsafe { IsIconic(handle(hwnd)) }.as_bool()
+}
+
+/// Closed windows are not open, even if the program only hides them, such as in the tray.
+/// Minimized ones are, and so are those that Windows hides while switching workspaces.
+pub fn is_open(hwnd: isize) -> bool {
+    // SAFETY: no preconditions.
+    unsafe { IsWindowVisible(handle(hwnd)) }.as_bool()
 }
 
 /// In pixels, or 0 if the window is gone.

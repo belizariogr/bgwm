@@ -37,8 +37,9 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   share of its first window, 10 to 90%. The dragged window is left to the user and goes to its exact
   place when released. Windows nested in the other half keep their shares.
 - **Shares belong to the position in the layout, per workspace and monitor**, not to the window. They
-  last until the workspace has no windows, becomes floating or its work area changes, and are
-  not saved to disk.
+  last until the workspace becomes floating or its work area changes, and are not saved to disk.
+- **Closing a window forgets the last split, so the next window opens in the middle** (user). Hiding
+  in the tray counts as closing, minimizing does not. The other splits keep their shares.
 - **Neighbors follow at most every 15 ms**, or slow programs would fall behind the mouse.
 - **New windows go last.** When a workspace is tiled for the first time, the last used goes first.
 - **Minimized, maximized and full screen windows keep their place in the order.** The space of a
