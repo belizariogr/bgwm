@@ -22,12 +22,14 @@ pub fn update(tiles: &[isize]) {
     let windows = windows_here();
     // A video or a game in full screen must not be covered.
     if is_full_screen(focused) {
-        let was_raised = is_marked(focused);
-        if was_raised {
+        if is_marked(focused) {
+            // Windows does this later. Until then, the others would stay always on top behind it,
+            // without the mark, so they wait for the next update.
             lower(focused, None);
+            return;
         }
         // One that is always on top by itself is already in front.
-        if was_raised || !is_always_on_top(focused) {
+        if !is_always_on_top(focused) {
             // Each goes right behind the focused one, so from back to front the order stays.
             for window in windows.into_iter().rev() {
                 if window != focused && is_marked(window) {
@@ -41,9 +43,11 @@ pub fn update(tiles: &[isize]) {
     for window in windows.into_iter().rev() {
         // SAFETY: no preconditions.
         let covers_all = unsafe { IsZoomed(window) }.as_bool() || is_full_screen(window);
-        if !covers_all && !tiles.contains(&(window.0 as isize)) {
+        let is_tile = tiles.contains(&(window.0 as isize));
+        if !covers_all && !is_tile {
             raise(window);
-        } else if is_marked(window) {
+        } else if is_marked(window) || (!covers_all && is_always_on_top(window)) {
+            // A tile that is always on top by itself would cover the floating windows.
             lower(window, None);
         }
     }
@@ -99,7 +103,7 @@ fn is_marked(window: HWND) -> bool {
     !unsafe { GetPropW(window, MARK) }.is_invalid()
 }
 
-/// Windows that are always on top by themselves are left alone.
+/// Floating windows that are always on top by themselves are left alone.
 fn raise(window: HWND) {
     if is_always_on_top(window) {
         return;

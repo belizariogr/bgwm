@@ -54,7 +54,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 
 - [ ] Turn on the border and choose color and width: it follows the focus, movements and resizes, and the corners are smooth. Changes apply after saving.
 - [ ] Maximized: the border is inside the screen and does not cover the taskbar. Full screen, minimized, Start menu open: no border.
-- [ ] A floating window in front of the active tile also covers the border of the tile.
+- [ ] A floating window in front of the active tile also covers the border of the tile. An active floating window has the border too, also when activated with the mouse.
 - [ ] Turn on activation by mouse: entering a window activates it, passing over it quickly does not. After `Win+arrow` the focus stays until the mouse enters another window.
 - [ ] Nothing is activated while dragging, with a context menu or the Start menu open, or from a game in full screen.
 
@@ -89,6 +89,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] `Win+Shift+F` on a tile: it floats in the middle of the screen and the others take its space. Again: it is tiled, in the last place. Move and resize it while floating, tile it and float it again: it returns to where it floated.
 - [ ] Same hotkey on a window that floats because of **Tile only the first window**: it is tiled.
 - [ ] Float a window over tiles and click a tile: the floating one stays in front, without flicker. Same after switching workspaces and back, and the focus returns to the last used window.
+- [ ] Float two windows and put one of them in full screen (F11) and back, then tile both: clicking a tile does not cover other floating windows.
 - [ ] With it floating, put a tile in full screen (F11, a video): nothing covers it. Leave full screen: the floating one is in front again. Maximize the floating one and go to a tile with Alt+Tab: the tile is visible.
 - [ ] Float two windows that overlap, put a tile in full screen and leave it: the same one of the two is still in front. Same after setting the workspace to **Floating**.
 - [ ] On a monitor without a taskbar (or with it hidden automatically), focus a maximized tile: floating windows stay in front of it.

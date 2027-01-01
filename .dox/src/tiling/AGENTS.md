@@ -115,8 +115,9 @@ Arranges the windows of a tiled workspace so that they share the screen.
 - **One hotkey grows a tile and one shrinks it** (user), 5% at each press, only in the
   direction of the split closest to it: the width if side by side, the height if stacked. Rejected by
   the user: both at once.
-- **Windows raised by BGWM carry a mark** (a window property), so that those always on top by their own
-  choice are left alone. It is undone when the window is tiled, in floating workspaces and when BGWM
+- **Windows raised by BGWM carry a mark** (a window property), so that floating ones that are always on top by
+  their own choice are left alone. Tiles are not: one on top would cover the floating windows when clicked.
+  The mark must not be removed before the window is surely lowered, or it stays on top forever. It is undone when the window is tiled, in floating workspaces and when BGWM
   exits. After a crash the next BGWM finds the marks.
 - **A window with a pending app rule waits**, so it is not tiled in a workspace it is about to leave.
 - **Windows that run as administrator float if BGWM does not run as one.** Windows refuses to move

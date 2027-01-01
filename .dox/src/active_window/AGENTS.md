@@ -25,7 +25,9 @@ Draws a border around the active window and, if the user wants, activates the wi
 - **The border goes outside the window**, so it covers no content, except where it would leave the screen.
   A maximized window gets it inside. In full screen there is none.
 - **It is right in front of the active window, not always on top**, so that what covers the window also
-  covers its border. Windows reports no changes of the stacking order, so it is checked for 400 ms after
+  covers its border. Windows silently ignores a background program that wants to go to the top, as for
+  floating windows, and then the border goes right behind the window. Simulated input hides this in tests.
+  Windows reports no changes of the stacking order, so it is checked for 400 ms after
   the last event.
 - **Width in real pixels**, as the spacing of tiles.
 - **Own thread**, or the border falls behind a moving window while the main thread is busy.

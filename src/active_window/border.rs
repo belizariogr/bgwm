@@ -17,8 +17,8 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetWindow,
     GetWindowLongPtrW, RegisterClassW, SetWindowPos, ShowWindow, UpdateLayeredWindow, GWL_EXSTYLE,
-    GW_HWNDPREV, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    GW_HWNDPREV, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -134,9 +134,13 @@ impl Border {
                 self.hide();
                 return;
             }
+            if self.shown.is_none() {
+                // SAFETY: created by this thread.
+                let _ = unsafe { ShowWindow(self.window, SW_SHOWNOACTIVATE) };
+            }
             self.shown = Some((frame, shape));
         }
-        self.put_in_front_of(active);
+        self.stay_with(active);
     }
 
     fn hide(&mut self) {
@@ -229,41 +233,38 @@ impl Border {
         }
     }
 
-    /// Only just, so that whatever covers the window also covers its border.
-    fn put_in_front_of(&self, active: HWND) {
-        // SAFETY: no preconditions; without a window in front it fails.
-        let in_front = unsafe { GetWindow(active, GW_HWNDPREV) }.unwrap_or_default();
+    /// Right in front of the active window, so that whatever covers it also covers its border. Or
+    /// right behind it, which looks the same except where the border covers the edge of the window.
+    fn stay_with(&self, active: HWND) {
         let is_on_top = is_always_on_top(active);
-        if in_front == self.window && is_always_on_top(self.window) == is_on_top {
+        // SAFETY: no preconditions; without a window in front it fails.
+        let in_front = || unsafe { GetWindow(active, GW_HWNDPREV) }.unwrap_or_default();
+        let is_in_place =
+            || in_front() == self.window && is_always_on_top(self.window) == is_on_top;
+        if is_in_place() {
             return;
         }
-        // Behind a window that is always on top, ours would not be first among the others.
-        let after = if is_on_top {
-            if in_front.is_invalid() {
-                HWND_TOPMOST
-            } else {
-                in_front
-            }
-        } else if in_front.is_invalid() || is_always_on_top(in_front) {
-            HWND_NOTOPMOST
+        let next = in_front();
+        if is_on_top {
+            // Not behind the next one: it may be of the shell, in a group of its own, and the border
+            // would stop being always on top.
+            self.restack(HWND_TOPMOST);
+        } else if next.is_invalid() || next == self.window || is_always_on_top(next) {
+            self.restack(HWND_NOTOPMOST);
+            self.restack(HWND_TOP);
         } else {
-            in_front
-        };
-        let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
-        // SAFETY: the window belongs to this thread.
-        unsafe {
-            if is_always_on_top(self.window) != is_on_top {
-                let group = if is_on_top {
-                    HWND_TOPMOST
-                } else {
-                    HWND_NOTOPMOST
-                };
-                let _ = SetWindowPos(self.window, group, 0, 0, 0, 0, flags);
-            }
-            if after != self.window {
-                let _ = SetWindowPos(self.window, after, 0, 0, 0, 0, flags);
-            }
+            self.restack(next);
         }
+        // Windows does not let a background program go to the top, and reports no error.
+        if !is_in_place() {
+            self.restack(active);
+        }
+    }
+
+    fn restack(&self, after: HWND) {
+        let flags = SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE;
+        // SAFETY: the window belongs to this thread.
+        let _ = unsafe { SetWindowPos(self.window, after, 0, 0, 0, 0, flags) };
     }
 }
 
