@@ -26,8 +26,8 @@ windows that appear and go away.
 
 - **Each event wakes the main loop, except destroyed windows.** Those are too frequent, as child
   windows count, and a shown window is hidden first, which does wake it.
-- **Maximizing and restoring are found through location changes**, as they have no event of their
-  own. Location changes come in large numbers, so the callback only compares one flag.
+- **Maximizing, full screen and restoring are found through location changes**, as they have no event of
+  their own. Location changes come in large numbers, so the callback only compares flags and sizes.
 
 - **Steps of a movement are reported only between the start and the end of a drag by the user.**
 

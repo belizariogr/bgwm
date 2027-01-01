@@ -225,6 +225,34 @@ pub fn find_main_window_for_executable(executable: &str) -> Option<isize> {
     ctx.hwnd
 }
 
+/// Whether it covers a whole monitor, taskbar included. The desktop itself does not count.
+pub fn is_full_screen(hwnd: HWND) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+    let mut window = RECT::default();
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: both are valid out pointers, and `info` has its size set.
+    let is_known = unsafe {
+        GetWindowRect(hwnd, &mut window).is_ok()
+            && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info)
+                .as_bool()
+    };
+    let monitor = info.rcMonitor;
+    is_known
+        && window.left <= monitor.left
+        && window.top <= monitor.top
+        && window.right >= monitor.right
+        && window.bottom >= monitor.bottom
+        && !matches!(window_class(hwnd).as_str(), "Progman" | "WorkerW")
+}
+
 pub fn is_main_window(hwnd: HWND) -> bool {
     is_main_window_inner(hwnd, true)
 }

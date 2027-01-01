@@ -10,6 +10,7 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - `layout.rs`: the tree of splits and where each window goes. Pure arithmetic.
 - `mod.rs` (`Tiler`): which windows are tiled, and what dragging them does.
 - `first_windows.rs`: programs of which only the first window of each process is tiled. Pure bookkeeping.
+- `front.rs`: keeps floating windows in front of the tiled ones.
 - `highlight.rs`: the border that shows where a dragged window will go.
 - `window.rs`: the Windows calls that inspect and move windows.
 - Does not own: which workspaces are tiled (`src/config/`), when to arrange (`src/app.rs`), window
@@ -20,7 +21,7 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - Only the current workspace is arranged, each monitor on its own. The others are arranged when the
   user gets there.
 - `arrange` can run at any time: windows already in place are not touched.
-- Windows are never activated, and their stacking order does not change.
+- Windows are never activated. The stacking order only changes to keep floating windows in front.
 - Tiled: main windows that can be resized. Everything else floats: fixed size dialogs, windows shown
   on every workspace, the BGWM settings window, and windows that Windows does not let BGWM move.
 
@@ -100,6 +101,14 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - **A tile that starts to float goes to the middle of its monitor, with two thirds of each side**, or
   back to where it floated before. Left in its tile it would look as if nothing happened, above all
   when alone. Its original size is not known, as windows are placed before they are visible.
+- **In a tiled workspace floating windows are always in front of tiled ones, even without the focus**
+  (user). They are made always on top, as raising them again after each focus change would flicker.
+  Dialogs of tiled windows count as floating, or one could stay hidden behind a floating window.
+- **Not while a window is in full screen, nor for a floating window that is maximized or in full screen.**
+  It would cover a video or a game, or hide all tiles.
+- **Windows raised by BGWM carry a mark** (a window property), so that those always on top by their own
+  choice are left alone. It is undone when the window is tiled, in floating workspaces and when BGWM
+  exits. After a crash the next BGWM finds the marks.
 - **A window with a pending app rule waits**, so it is not tiled in a workspace it is about to leave.
 - **Windows that run as administrator float if BGWM does not run as one.** Windows refuses to move
   them, and a tile for them would be a hole. Starting BGWM with Windows solves it.

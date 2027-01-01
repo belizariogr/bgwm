@@ -748,6 +748,7 @@ impl BgwmApp {
                     self.schedule_tiling();
                 }
             }
+            AppWindowEvent::FrontWindowChanged => self.schedule_tiling(),
             AppWindowEvent::WindowDestroyed { pid, hwnd } => {
                 if self.tiler.forget_window(hwnd) {
                     self.schedule_tiling();
@@ -900,6 +901,7 @@ impl BgwmApp {
     }
 
     fn shutdown(&mut self) {
+        tiling::release_windows();
         self.popup_blocker = None;
         if let Some(job) = self.child_job.as_ref() {
             job.terminate_all();

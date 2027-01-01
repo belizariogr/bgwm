@@ -9,13 +9,14 @@ use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVE
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, IsZoomed, CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE,
     EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
-    EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GWL_STYLE, OBJID_WINDOW,
-    WINEVENT_OUTOFCONTEXT, WS_CHILD,
+    EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND,
+    EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GWL_STYLE,
+    OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WS_CHILD,
 };
 
 use super::{
-    full_process_image_path_for_hwnd, is_main_window, is_main_window_inner, process_id_for_hwnd,
+    full_process_image_path_for_hwnd, is_full_screen, is_main_window, is_main_window_inner,
+    process_id_for_hwnd,
 };
 
 #[derive(Debug, Clone)]
@@ -47,10 +48,13 @@ pub enum AppWindowEvent {
     WindowChanged {
         hwnd: isize,
     },
+    /// Another window got the focus, or one entered or left full screen.
+    FrontWindowChanged,
 }
 
 /// Ranges of events to listen to.
-const EVENTS: [(u32, u32); 5] = [
+const EVENTS: [(u32, u32); 6] = [
+    (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
     (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
     (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
     (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
@@ -96,6 +100,7 @@ struct Sink {
     tx: Sender<AppWindowEvent>,
     wake: Box<dyn Fn()>,
     maximized: HashSet<isize>,
+    full_screen: HashSet<isize>,
     /// Main windows that were created and not shown yet.
     opening: HashSet<isize>,
     /// The window that the user is moving or resizing.
@@ -114,6 +119,7 @@ fn run_winevent_thread(
         tx,
         wake,
         maximized: HashSet::new(),
+        full_screen: HashSet::new(),
         opening: HashSet::new(),
         dragged: None,
     }));
@@ -190,6 +196,7 @@ impl Sink {
             // Too frequent to wake the main thread: a shown window is hidden first.
             EVENT_OBJECT_DESTROY => {
                 self.maximized.remove(&hwnd);
+                self.full_screen.remove(&hwnd);
                 self.opening.remove(&hwnd);
                 let pid = process_id_for_hwnd(hwnd);
                 let _ = self.tx.send(AppWindowEvent::WindowDestroyed { pid, hwnd });
@@ -209,7 +216,8 @@ impl Sink {
                     self.send(AppWindowEvent::MainWindowShown { hwnd, executable });
                 }
             }
-            // Comes for every step of a movement. Only this change has no event of its own.
+            EVENT_SYSTEM_FOREGROUND => self.send(AppWindowEvent::FrontWindowChanged),
+            // Comes for every step of a movement. Only these changes have no event of its own.
             EVENT_OBJECT_LOCATIONCHANGE => {
                 if self.opening.contains(&hwnd) {
                     self.send(AppWindowEvent::MainWindowOpening { hwnd });
@@ -224,6 +232,16 @@ impl Sink {
                 };
                 if changed && is_top_level(window) {
                     self.send(AppWindowEvent::WindowChanged { hwnd });
+                }
+                if is_top_level(window) {
+                    let changed = if is_full_screen(window) {
+                        self.full_screen.insert(hwnd)
+                    } else {
+                        self.full_screen.remove(&hwnd)
+                    };
+                    if changed {
+                        self.send(AppWindowEvent::FrontWindowChanged);
+                    }
                 }
                 if self.dragged == Some(hwnd) {
                     self.send(AppWindowEvent::WindowDragged);

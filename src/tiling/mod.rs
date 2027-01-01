@@ -1,6 +1,7 @@
 //! Arranges the windows of a tiled workspace so that they share the screen.
 
 mod first_windows;
+mod front;
 mod highlight;
 mod layout;
 mod window;
@@ -238,8 +239,9 @@ impl Tiler {
         }
     }
 
-    /// For a workspace that is no longer tiled. Its windows stay where they are.
+    /// For the current workspace when it is not tiled. Its windows stay where they are.
     pub fn forget_workspace(&mut self, workspace: u128) {
+        front::restore_current_workspace();
         self.workspaces.remove(&workspace);
         self.layouts.retain(|(other, _), _| *other != workspace);
     }
@@ -617,7 +619,21 @@ impl Tiler {
             }
             self.refused.extend(refused);
         }
+
+        let tiles: Vec<isize> = self
+            .workspaces
+            .get(&workspace)
+            .into_iter()
+            .flatten()
+            .map(|tile| tile.hwnd)
+            .collect();
+        front::update(&tiles);
     }
+}
+
+/// Undoes what would outlive BGWM: floating windows are no longer always in front.
+pub fn release_windows() {
+    front::restore_all();
 }
 
 /// Maximized or in full screen. The window keeps its place for when it comes back.

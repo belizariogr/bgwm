@@ -78,6 +78,9 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Dialogs (e.g. Save as, file properties) and the BGWM settings window are not tiled.
 - [ ] `Win+Shift+F` on a tile: it floats in the middle of the screen and the others take its space. Again: it is tiled, in the last place. Move and resize it while floating, tile it and float it again: it returns to where it floated.
 - [ ] Same hotkey on a window that floats because of **Tile only the first window**: it is tiled.
+- [ ] Float a window over tiles and click a tile: the floating one stays in front, without flicker. Same after switching workspaces and back, and the focus returns to the last used window.
+- [ ] With it floating, put a tile in full screen (F11, a video): nothing covers it. Leave full screen: the floating one is in front again. Maximize the floating one and go to a tile with Alt+Tab: the tile is visible.
+- [ ] Tile it again, set the workspace to **Floating**, or exit BGWM: the window no longer stays in front.
 - [ ] In a floating workspace that hotkey does nothing.
 - [ ] Change it in **Settings > Hotkeys > Window hotkeys**, or leave it empty: works after saving. With a hotkey already used, saving shows an error.
 - [ ] Add a program to **Tile only the first window**, e.g. WhatsApp: its main window is tiled and a call window floats with its own size. Same with the main window minimized or on another workspace.

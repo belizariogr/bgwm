@@ -16,7 +16,7 @@ a release.
 
 ## State
 
-Steps 1 to 4 are done; step 1 is in `main` and approved by the user. Step 1: floating or tiled per
+Steps 1 to 4 and 6 are done; step 1 is in `main` and approved by the user. Step 1: floating or tiled per
 workspace, Fibonacci layout, windows placed before they are visible. Step 2: outer and inner spacing.
 Then resizing and swapping with the mouse.
 
@@ -45,16 +45,6 @@ user rejected that flicker.
 - Suggested: one per direction, swapping with the nearest tile on that side of the same monitor
   (`Layout::swap`). Keep the search for
   the neighbor pure, in `layout.rs`.
-
-### Step 6: floating windows in front
-
-- Required: in a tiled workspace, floating windows always stay in front of tiled ones, even without the
-  focus.
-- Suggested: make them topmost (`HWND_TOPMOST`) and undo it when they are tiled, when the workspace
-  becomes floating and when BGWM exits. Leave windows that were already topmost alone. Decide what
-  happens while another window is in full screen.
-- `focus.rs` restores the focus to the first window in the stacking order, so check switching between
-  workspaces with a topmost window.
 
 ### Step 7: resize with hotkeys
 

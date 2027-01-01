@@ -163,7 +163,7 @@ Each step is committed and tested by the user before the next one starts. Detail
 - [x] Step 3b: dragging a window over a far corner of another divides that one
 - [x] Step 4: list of window hotkeys with defaults; first one switches a window between floating and tiled
 - [ ] Step 5: hotkeys to move a window to another place in the layout and to flip its split
-- [ ] Step 6: floating windows always in front of tiled ones, even without the focus
+- [x] Step 6: floating windows always in front of tiled ones, even without the focus
 - [ ] Step 7: hotkeys to grow and shrink windows
 
 ---
