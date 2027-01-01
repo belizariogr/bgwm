@@ -28,8 +28,9 @@ pub fn update(tiles: &[isize]) {
         }
         // One that is always on top by itself is already in front.
         if was_raised || !is_always_on_top(focused) {
-            for window in windows.into_iter().filter(|window| *window != focused) {
-                if is_marked(window) {
+            // Each goes right behind the focused one, so from back to front the order stays.
+            for window in windows.into_iter().rev() {
+                if window != focused && is_marked(window) {
                     lower(window, Some(focused));
                 }
             }
@@ -50,16 +51,17 @@ pub fn update(tiles: &[isize]) {
 
 /// For a workspace without tiles, which must be the current one.
 pub fn restore_current_workspace() {
-    for window in windows_here() {
-        if is_marked(window) {
-            lower(window, None);
-        }
-    }
+    lower_all(windows_here());
 }
 
 /// On all workspaces.
 pub fn restore_all() {
-    for window in enumerate() {
+    lower_all(enumerate());
+}
+
+/// Each goes in front of the previous one, so from back to front the order stays.
+fn lower_all(windows: Vec<HWND>) {
+    for window in windows.into_iter().rev() {
         if is_marked(window) {
             lower(window, None);
         }

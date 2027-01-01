@@ -4,7 +4,7 @@ pub use watcher::{AppWindowEvent, WindowWatcher};
 
 use std::collections::HashSet;
 use std::path::Path;
-use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -239,13 +239,13 @@ pub fn is_dialog(hwnd: HWND) -> bool {
     }
 }
 
-/// Whether it covers a whole monitor, taskbar included. The desktop itself does not count.
+/// Whether it covers a whole monitor, taskbar included. The desktop itself does not count, nor does
+/// a maximized window or a tile on a monitor without a taskbar.
 pub fn is_full_screen(hwnd: HWND) -> bool {
-    use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
-    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, WS_THICKFRAME};
 
     let mut window = RECT::default();
     let mut info = MONITORINFO {
@@ -258,13 +258,25 @@ pub fn is_full_screen(hwnd: HWND) -> bool {
             && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info)
                 .as_bool()
     };
-    let monitor = info.rcMonitor;
+    // SAFETY: a window that is gone has style 0.
+    let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
     is_known
+        && fills_monitor(window, info.rcMonitor, style & WS_THICKFRAME.0 != 0)
+        && !matches!(window_class(hwnd).as_str(), "Progman" | "WorkerW")
+}
+
+/// Full screen ends at the edges of the monitor. A window that is only as large as the monitor has its
+/// invisible resize border outside.
+fn fills_monitor(window: RECT, monitor: RECT, has_resize_border: bool) -> bool {
+    let border_is_outside = has_resize_border
+        && window.left < monitor.left
+        && window.right > monitor.right
+        && window.bottom > monitor.bottom;
+    !border_is_outside
         && window.left <= monitor.left
         && window.top <= monitor.top
         && window.right >= monitor.right
         && window.bottom >= monitor.bottom
-        && !matches!(window_class(hwnd).as_str(), "Progman" | "WorkerW")
 }
 
 pub fn is_main_window(hwnd: HWND) -> bool {
@@ -272,6 +284,21 @@ pub fn is_main_window(hwnd: HWND) -> bool {
 }
 
 fn is_main_window_inner(hwnd: HWND, require_visible: bool) -> bool {
+    has_main_window_style(hwnd, require_visible)
+        && window_rect(hwnd)
+            .is_some_and(|(w, h)| w >= MAIN_WINDOW_MIN_WIDTH && h >= MAIN_WINDOW_MIN_HEIGHT)
+}
+
+/// Minimized main windows only have the size of a small title bar.
+fn is_minimized_main_window(hwnd: HWND, require_visible: bool) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+
+    // SAFETY: no preconditions.
+    unsafe { IsIconic(hwnd) }.as_bool() && has_main_window_style(hwnd, require_visible)
+}
+
+/// All that makes a main window except its size.
+fn has_main_window_style(hwnd: HWND, require_visible: bool) -> bool {
     unsafe {
         if hwnd.0.is_null() {
             return false;
@@ -305,14 +332,11 @@ fn is_main_window_inner(hwnd: HWND, require_visible: bool) -> bool {
             }
         }
 
-        let rect = window_rect(hwnd);
-        rect.map(|(w, h)| w >= MAIN_WINDOW_MIN_WIDTH && h >= MAIN_WINDOW_MIN_HEIGHT)
-            .unwrap_or(false)
+        true
     }
 }
 
 fn window_rect(hwnd: HWND) -> Option<(i32, i32)> {
-    use windows::Win32::Foundation::RECT;
     use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
     unsafe {
@@ -387,11 +411,14 @@ unsafe extern "system" fn find_executable_main_window(hwnd: HWND, lparam: LPARAM
         return BOOL(0);
     }
 
-    if !is_main_window_inner(hwnd, false) || is_own_process_window(hwnd) {
+    if !(is_main_window(hwnd) || is_minimized_main_window(hwnd, true))
+        || is_own_process_window(hwnd)
+    {
         return BOOL(1);
     }
 
-    let Some(path) = full_process_image_path_for_hwnd(hwnd.0 as isize) else {
+    let path = process_id_for_hwnd(hwnd.0 as isize).and_then(full_process_image_path_for_pid);
+    let Some(path) = path else {
         return BOOL(1);
     };
     if matches_executable(&ctx.executable, &path) {
@@ -413,6 +440,53 @@ fn is_own_process_window(hwnd: HWND) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_screen_has_no_border_outside_the_monitor() {
+        let rect = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let monitor = rect(0, 0, 1920, 1080);
+        for border in [false, true] {
+            assert!(fills_monitor(monitor, monitor, border));
+            assert!(!fills_monitor(rect(0, 0, 1920, 1040), monitor, border));
+        }
+        // Maximized, and a tile alone, without a taskbar there.
+        assert!(!fills_monitor(rect(-8, -8, 1928, 1088), monitor, true));
+        assert!(!fills_monitor(rect(-7, 0, 1927, 1087), monitor, true));
+    }
+
+    #[test]
+    fn minimized_main_window_is_found_by_its_style() {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_MINIMIZE, WS_OVERLAPPEDWINDOW,
+        };
+
+        // SAFETY: a plain window of a system class, never shown, used and destroyed on this thread.
+        unsafe {
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("BGWM test"),
+                WS_OVERLAPPEDWINDOW | WS_MINIMIZE,
+                50,
+                50,
+                400,
+                300,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            assert!(is_minimized_main_window(window, false));
+            DestroyWindow(window).unwrap();
+        }
+    }
 
     #[test]
     fn normalize_exe_basename() {

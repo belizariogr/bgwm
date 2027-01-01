@@ -15,8 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{
-    full_process_image_path_for_hwnd, is_full_screen, is_main_window, is_main_window_inner,
-    process_id_for_hwnd,
+    enumerate_main_windows, full_process_image_path_for_hwnd, is_full_screen, is_main_window,
+    is_main_window_inner, process_id_for_hwnd,
 };
 
 #[derive(Debug, Clone)]
@@ -115,11 +115,21 @@ fn run_winevent_thread(
     tx: Sender<AppWindowEvent>,
     wake: Box<dyn Fn()>,
 ) -> Result<(), WatcherError> {
+    // Only changes are reported, so the windows already open must be known, or the first time one of
+    // them leaves full screen would go unnoticed.
+    let open_windows = |test: fn(HWND) -> bool| -> HashSet<isize> {
+        enumerate_main_windows()
+            .into_iter()
+            .map(|info| info.hwnd)
+            .filter(|hwnd| test(HWND(*hwnd as *mut _)))
+            .collect()
+    };
     SINK.set(Some(Sink {
         tx,
         wake,
-        maximized: HashSet::new(),
-        full_screen: HashSet::new(),
+        // SAFETY: no preconditions.
+        maximized: open_windows(|window| unsafe { IsZoomed(window) }.as_bool()),
+        full_screen: open_windows(is_full_screen),
         opening: HashSet::new(),
         dragged: None,
     }));

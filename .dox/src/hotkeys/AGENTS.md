@@ -51,8 +51,13 @@ working for everything else.
   also works in the number pad, where they are other keys for Windows.
 
 - **In floating workspaces the combos of window hotkeys go to Windows**, as they would do nothing there
-  and `Win+arrows` snap windows. The hook only ignores them: removing the bindings would rewrite
+  and `Win+arrows` snap windows. The hook ignores them and their `RegisterHotKey` registration is released,
+  or Windows would still send us the combo. The bindings stay: removing them would rewrite
   `DisabledHotkeys` at every switch.
+
+- **Settings does not ask for administrator rights because of window hotkeys.** Those combos are only lost
+  while an elevated window is focused, which BGWM cannot move without such rights, and `Win+arrows` cannot
+  be freed, so the message would never go away.
 
 - **The Start menu can get its own hotkey, and then Win alone does nothing** (user). Off by default. The
   Win key is kept from Windows for that even if no other hotkey uses it. In an elevated window Win alone

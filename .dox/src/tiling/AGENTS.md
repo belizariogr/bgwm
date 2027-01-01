@@ -2,8 +2,7 @@
 
 ## Purpose
 
-Arranges the windows of a tiled workspace so that they share the screen. The steps still to come are
-in the roadmap of the root `AGENTS.md`, Phase 8.
+Arranges the windows of a tiled workspace so that they share the screen.
 
 ## Ownership
 

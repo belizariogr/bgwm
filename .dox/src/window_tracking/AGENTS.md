@@ -14,7 +14,10 @@ windows that appear and go away.
 ## Local Contracts
 
 - Main window: visible, no owner, not a tool window, not a popup without caption, at least
-  100x100, not part of the shell.
+  100x100, not part of the shell. A minimized window is smaller than that, so it only counts when a launch
+  hotkey looks for the program.
+- Full screen: covers the monitor without a resize border outside it. Maximized windows and tiles on a
+  monitor without a taskbar cover it too, but have that border.
 - The callback filters and sends. It never moves windows or waits.
 
 ## Decisions

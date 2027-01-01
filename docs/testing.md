@@ -29,7 +29,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Start a program that registers `Win+2` or installs its own keyboard hook (e.g. a virtual machine): `Win+2` still switches, and the program keeps running.
 - [ ] Hold Win, press `1`, `2`, `3`, release: all switch and the Start menu stays closed.
 - [ ] Remove a hotkey in Settings: the Windows shortcut works again at once.
-- [ ] Bind `Win+A`: it works; Settings asks to open BGWM as administrator only when it is not.
+- [ ] Bind `Win+A`: it works; Settings asks to open BGWM as administrator only when it is not. With only the default hotkeys it does not ask.
 - [ ] BGWM run as administrator, elevated window focused: hold Win and press `1`, `4`, `2`; all switch, without signing out first.
 - [ ] Turn on **Start BGWM when Windows starts**: one UAC prompt, BGWM reopens elevated, also after sign-in; after declining it starts without administrator rights; turning it off deletes the task.
 - [ ] Changing hotkeys never restarts Explorer.
@@ -82,12 +82,14 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Same hotkey on a window that floats because of **Tile only the first window**: it is tiled.
 - [ ] Float a window over tiles and click a tile: the floating one stays in front, without flicker. Same after switching workspaces and back, and the focus returns to the last used window.
 - [ ] With it floating, put a tile in full screen (F11, a video): nothing covers it. Leave full screen: the floating one is in front again. Maximize the floating one and go to a tile with Alt+Tab: the tile is visible.
+- [ ] Float two windows that overlap, put a tile in full screen and leave it: the same one of the two is still in front. Same after setting the workspace to **Floating**.
+- [ ] On a monitor without a taskbar (or with it hidden automatically), focus a maximized tile: floating windows stay in front of it.
 - [ ] Tile it again, set the workspace to **Floating**, or exit BGWM: the window no longer stays in front.
 - [ ] `Win+arrow`: the nearest tile on that side gets the focus, also on another monitor and from a floating window. Without one nothing happens.
 - [ ] `Win+Shift+arrow` on a tile: it swaps with the nearest tile on that side, keeps its size in that direction and the focus. Without one there nothing happens. With two monitors, from the edge it swaps with a tile of the other one.
 - [ ] `Win+Shift+O` on a tile: it and its neighbor change between side by side and stacked. Alone it does nothing.
 - [ ] `Win+Shift++` and `Win+Shift+-` on a tile, with the keys of the main keyboard and of the number pad: it grows and shrinks a bit at each press, and its neighbor follows. Side by side only the width changes, stacked only the height.
-- [ ] In a floating workspace Windows gets those combos: `Win+arrow` snaps the window and `Win+Shift+Left/Right` moves it to the other monitor. Back in a tiled one they act on tiles again.
+- [ ] In a floating workspace Windows gets those combos: `Win+arrow` snaps the window and `Win+Shift+Left/Right` moves it to the other monitor. Same with a combo that has no Win key, e.g. `Alt+Left` in a browser. Back in a tiled one they act on tiles again.
 - [ ] Change it in **Settings > Hotkeys > Application hotkeys**, or leave it empty: works after saving. With a hotkey already used, saving shows an error.
 - [ ] Add a program to **Tile only the first window**, e.g. WhatsApp: its main window is tiled and a call window floats with its own size. Same with the main window minimized or on another workspace.
 - [ ] List Notepad and open two windows (one process): the second floats. List `explorer.exe` and run `explorer.exe C:\Windows` twice (a process for each window): both are tiled.
