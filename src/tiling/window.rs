@@ -3,13 +3,14 @@
 use windows::Win32::Foundation::{BOOL, E_ACCESSDENIED, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HDC, HMONITOR,
+    MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsHungAppWindow, IsIconic, IsWindowVisible,
-    IsZoomed, SetWindowPos, ShowWindow, GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
-    SWP_NOOWNERZORDER, SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_THICKFRAME,
+    GetCursorPos, GetGUIThreadInfo, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, SetWindowPos, ShowWindow, GUITHREADINFO,
+    GUI_INMOVESIZE, GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
+    SW_SHOWNOACTIVATE, WS_THICKFRAME,
 };
 
 use super::layout::Rect;
@@ -74,6 +75,27 @@ pub fn is_maximized(hwnd: isize) -> bool {
 pub fn work_area(hwnd: isize) -> Option<Rect> {
     // SAFETY: always returns a monitor, as asked by the flag.
     monitor_work_area(unsafe { MonitorFromWindow(handle(hwnd), MONITOR_DEFAULTTONEAREST) })
+}
+
+pub fn work_area_at((x, y): (i32, i32)) -> Option<Rect> {
+    // SAFETY: always returns a monitor, as asked by the flag.
+    monitor_work_area(unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) })
+}
+
+/// Whether the user is still moving or resizing it.
+pub fn is_being_dragged(hwnd: isize) -> bool {
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `info` is a valid out pointer with its size set.
+    unsafe {
+        let thread = GetWindowThreadProcessId(handle(hwnd), None);
+        // 0 would mean the thread of the focused window.
+        thread != 0
+            && GetGUIThreadInfo(thread, &mut info).is_ok()
+            && info.flags.contains(GUI_INMOVESIZE)
+    }
 }
 
 pub fn work_areas() -> Vec<Rect> {

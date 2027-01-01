@@ -10,6 +10,7 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - `layout.rs`: where each window goes. Pure arithmetic.
 - `mod.rs` (`Tiler`): which windows are tiled and in which order.
 - `first_windows.rs`: programs of which only the first window of each process is tiled. Pure bookkeeping.
+- `highlight.rs`: the border that shows where a dragged window will go.
 - `window.rs`: the Windows calls that inspect and move windows.
 - Does not own: which workspaces are tiled (`src/config/`), when to arrange (`src/app.rs`), window
   events (`src/window_tracking/`).
@@ -43,7 +44,12 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - **Neighbors follow at most every 15 ms**, or slow programs would fall behind the mouse.
 - **Dropping a window onto another swaps the two** (user), chosen by the mouse position, as the window
   itself may cover several. Sizes belong to the places, so each takes the size of the other.
-  It happens on release: the others do not move during the drag.
+- **The swap already happens during the drag, and a border shows the slot where the window will go**
+  (user). Slots are fixed when the drag starts, and each step starts from the original order, so only
+  two windows are swapped and passing over others leaves no trace. While a window is being moved
+  nothing else is arranged.
+- **The border is a window of BGWM** with the accent color, in front of everything and transparent to the
+  mouse. It exists only during the drag.
 - **Moving changes two opposite edges, and resizing never does.** That tells them apart, as Windows
   sends the same events for both.
 - **New windows go last.** When a workspace is tiled for the first time, the last used goes first.

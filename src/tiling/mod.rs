@@ -1,6 +1,7 @@
 //! Arranges the windows of a tiled workspace so that they share the screen.
 
 mod first_windows;
+mod highlight;
 mod layout;
 mod window;
 
@@ -13,6 +14,7 @@ use crate::config::{matches_executable, TilingSpacing};
 use crate::virtual_desktop;
 use crate::window_tracking::{enumerate_main_windows, is_window_valid, MainWindowInfo};
 use first_windows::FirstWindows;
+use highlight::Highlight;
 use layout::{fibonacci, is_move, resize, Rect};
 
 /// Some programs restore their last position, maximized or not, shortly after opening. A
@@ -42,9 +44,24 @@ struct Drag {
     shares: Vec<f64>,
     /// Once moved it is never a resize, even if Windows then snaps the window to another size.
     moved: bool,
-    /// Where the window and the mouse were at the last step. Only the steps count: the mouse may go
-    /// on after the release, and Windows takes it back after a move with the keyboard.
-    last: (Rect, Option<(i32, i32)>),
+    /// Where the window was at the last step. The mouse only counts at a step: it may go on after
+    /// the release, and Windows takes it back after a move with the keyboard.
+    last: Rect,
+    /// Places the window can go to, on all monitors, and who had them before the drag.
+    slots: Vec<Slot>,
+    /// Index of its own slot.
+    own: usize,
+    /// Slot where it would go now. None on a monitor without tiles, where it just stays.
+    target: Option<usize>,
+    highlight: Option<Highlight>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    hwnd: isize,
+    /// Work area of its monitor.
+    area: Rect,
+    place: Rect,
 }
 
 #[derive(Debug, Default)]
@@ -134,7 +151,27 @@ impl Tiler {
     pub fn drag_started(&mut self, workspace: u128, hwnd: isize) {
         self.drag = None;
         let tiles = self.workspaces.get(&workspace).map_or(&[][..], |t| t);
-        let Some((area, tiles)) = by_monitor(tiles)
+        let monitors = by_monitor(tiles);
+        let slots: Vec<_> = monitors
+            .iter()
+            .flat_map(|(area, tiles)| {
+                let places = self.tiles(workspace, *area, tiles.len());
+                tiles
+                    .iter()
+                    .zip(places)
+                    .map(|(tile, place)| (tile, *area, place))
+            })
+            .filter(|(tile, ..)| tile.hwnd == hwnd || !is_enlarged_by_user(tile))
+            .map(|(tile, area, place)| Slot {
+                hwnd: tile.hwnd,
+                area,
+                place,
+            })
+            .collect();
+        let Some(own) = slots.iter().position(|slot| slot.hwnd == hwnd) else {
+            return;
+        };
+        let Some((area, tiles)) = monitors
             .into_iter()
             .find(|(_, tiles)| tiles.iter().any(|tile| tile.hwnd == hwnd))
         else {
@@ -155,11 +192,16 @@ impl Tiler {
                 .cloned()
                 .unwrap_or_default(),
             moved: false,
-            last: (bounds, None),
+            last: bounds,
+            slots,
+            own,
+            target: Some(own),
+            highlight: None,
         });
     }
 
-    /// The other windows follow the one that is being resized.
+    /// The other windows follow the one that is being resized, or make room for the one that is
+    /// being moved.
     pub fn dragged(&mut self) {
         let Some(drag) = &mut self.drag else {
             return;
@@ -171,10 +213,11 @@ impl Tiler {
             return;
         };
         drag.moved |= is_move(drag.bounds, bounds);
-        if drag.last.0 != bounds {
-            drag.last = (bounds, window::cursor());
-        }
+        let stepped = std::mem::replace(&mut drag.last, bounds) != bounds;
         if drag.moved {
+            if stepped {
+                self.follow_move();
+            }
             return;
         }
         let Some(drag) = &self.drag else {
@@ -215,50 +258,79 @@ impl Tiler {
         }
     }
 
-    /// A window moved onto another swaps places with it. Otherwise it goes back to its place the
-    /// next time the windows are arranged.
+    fn follow_move(&mut self) {
+        let Some(drag) = &mut self.drag else {
+            return;
+        };
+        let target = if drag.last == drag.bounds {
+            // Undone with Esc.
+            Some(drag.own)
+        } else {
+            let Some(cursor) = window::cursor() else {
+                return;
+            };
+            match slot_at(&drag.slots, cursor) {
+                Some(slot) => Some(slot),
+                // Between two tiles nothing changes.
+                None => {
+                    let area = window::work_area_at(cursor);
+                    let has_tiles = drag.slots.iter().any(|slot| Some(slot.area) == area);
+                    drag.target.filter(|_| has_tiles)
+                }
+            }
+        };
+
+        if drag.highlight.is_none() {
+            drag.highlight = Highlight::new()
+                .inspect_err(|e| debug!("cannot show where the window will go: {e}"))
+                .ok();
+        }
+        if let Some(highlight) = &mut drag.highlight {
+            highlight.show(target.map(|target| drag.slots[target].place));
+        }
+        self.swap_with(target);
+    }
+
+    /// The window in the slot `target` goes to the place the dragged one had, and the one that was
+    /// there before goes back to its own.
+    fn swap_with(&mut self, target: Option<usize>) {
+        let Some(drag) = &mut self.drag else {
+            return;
+        };
+        let previous = std::mem::replace(&mut drag.target, target);
+        if previous == target {
+            return;
+        }
+        let Some(tiles) = self.workspaces.get_mut(&drag.workspace) else {
+            return;
+        };
+        let other = |slot: Option<usize>| {
+            slot.filter(|slot| *slot != drag.own)
+                .map(|slot| drag.slots[slot])
+        };
+        if let Some(slot) = other(previous) {
+            swap(tiles, drag.hwnd, slot.hwnd);
+            window::place(slot.hwnd, slot.place);
+        }
+        if let Some(slot) = other(target) {
+            swap(tiles, drag.hwnd, slot.hwnd);
+            window::place(slot.hwnd, drag.slots[drag.own].place);
+        }
+    }
+
+    /// A moved window goes to the highlighted slot. Any other goes to its exact place the next time
+    /// the windows are arranged.
     pub fn drag_ended(&mut self) {
         self.dragged();
         let Some(drag) = self.drag.take() else {
             return;
         };
-        let (bounds, cursor) = drag.last;
-        // Esc puts the window back, and maximizing it is not a drop.
-        if drag.moved && bounds != drag.bounds && !window::is_maximized(drag.hwnd) {
-            if let Some(cursor) = cursor {
-                self.drop_window(&drag, cursor);
-            }
-        }
-    }
-
-    fn drop_window(&mut self, drag: &Drag, cursor: (i32, i32)) {
-        let Some(tiles) = self.workspaces.get(&drag.workspace) else {
+        if !drag.moved || window::is_maximized(drag.hwnd) {
             return;
-        };
-        let target = tiles.iter().find_map(|tile| {
-            let bounds = window::visible_bounds(tile.hwnd)?;
-            (tile.hwnd != drag.hwnd
-                && window::is_shown(tile.hwnd)
-                && !is_enlarged_by_user(tile)
-                && bounds.contains(cursor))
-            .then_some((tile.hwnd, bounds))
-        });
-        let Some((other, bounds)) = target else {
-            return;
-        };
-        let index = drag.windows.iter().position(|hwnd| *hwnd == drag.hwnd);
-        let old_place = index.and_then(|index| {
-            self.tiles(drag.workspace, drag.area, drag.windows.len())
-                .get(index)
-                .copied()
-        });
-        // Where a window is decides its monitor, so both must be there before arranging.
-        window::place(drag.hwnd, bounds);
-        if let Some(old_place) = old_place {
-            window::place(other, old_place);
         }
-        if let Some(tiles) = self.workspaces.get_mut(&drag.workspace) {
-            swap(tiles, drag.hwnd, other);
+        if let Some(target) = drag.target {
+            // Where a window is decides its monitor, so it must be there before arranging.
+            window::place(drag.hwnd, drag.slots[target].place);
         }
     }
 
@@ -309,6 +381,13 @@ impl Tiler {
 
     /// Puts the windows of the current workspace, which is `workspace`, in their places.
     pub fn arrange(&mut self, workspace: u128) {
+        if let Some(drag) = self.drag.as_ref().filter(|drag| drag.moved) {
+            // On its way to another monitor it would count as a window of that one.
+            if window::is_being_dragged(drag.hwnd) {
+                return;
+            }
+            self.drag_ended();
+        }
         self.appeared
             .retain(|_, since| since.elapsed() < UNKNOWN_WORKSPACE_TIME);
         let open = enumerate_main_windows();
@@ -398,6 +477,10 @@ fn belongs_to_current_workspace(hwnd: isize, just_appeared: bool) -> bool {
         && !virtual_desktop::is_on_all_workspaces(hwnd)
 }
 
+fn slot_at(slots: &[Slot], point: (i32, i32)) -> Option<usize> {
+    slots.iter().position(|slot| slot.place.contains(point))
+}
+
 fn swap(tiles: &mut [Tile], one: isize, other: isize) {
     let position = |hwnd| tiles.iter().position(|tile| tile.hwnd == hwnd);
     if let (Some(one), Some(other)) = (position(one), position(other)) {
@@ -466,6 +549,23 @@ mod tests {
         // 1 is minimized: it is not among the open ones, but still belongs here.
         update(&mut tiles, |hwnd| hwnd != 2, &[3]);
         assert_eq!(order(&tiles), [1, 3]);
+    }
+
+    #[test]
+    fn slot_under_the_mouse() {
+        let rect = |left, right| Rect {
+            left,
+            top: 0,
+            right,
+            bottom: 100,
+        };
+        let slots = [(1, rect(0, 100)), (2, rect(110, 200))].map(|(hwnd, place)| Slot {
+            hwnd,
+            area: rect(0, 200),
+            place,
+        });
+        let at = |x| slot_at(&slots, (x, 50));
+        assert_eq!([at(99), at(105), at(110)], [Some(0), None, Some(1)]);
     }
 
     #[test]
