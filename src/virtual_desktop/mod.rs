@@ -107,8 +107,9 @@ pub fn window_workspace_index(hwnd: isize) -> Result<u32, VirtualDesktopError> {
     Ok(desktop.get_index()? + WORKSPACE_INDEX_BASE)
 }
 
-pub fn is_on_current_workspace(hwnd: isize) -> bool {
-    winvd::is_window_on_current_desktop(HWND(hwnd as *mut _)).unwrap_or(false)
+/// `None` while Windows does not know the window, e.g. right after it appears.
+pub fn is_on_current_workspace(hwnd: isize) -> Option<bool> {
+    winvd::is_window_on_current_desktop(HWND(hwnd as *mut _)).ok()
 }
 
 /// Whether the user chose to show the window, or all of its program, on every workspace.

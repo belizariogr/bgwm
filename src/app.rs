@@ -15,7 +15,7 @@ use crate::config::{self, matches_executable, Config, WorkspaceLayout};
 use crate::hotkeys::{HotkeyAction, HotkeyBindings, HotkeyEngine, HotkeyEvent};
 use crate::process_job::ChildProcessJob;
 use crate::settings;
-use crate::tiling::Tiler;
+use crate::tiling::{self, Tiler};
 use crate::tray::{
     is_add_workspace_menu, is_exit_menu, is_remove_workspace_menu, is_settings_menu,
     menu_workspace_from_id, TrayController,
@@ -24,8 +24,8 @@ use crate::virtual_desktop::switch_popup::SwitchPopupBlocker;
 use crate::virtual_desktop::{self, WORKSPACE_INDEX_BASE};
 use crate::window_tracking::{
     enumerate_main_windows, existing_main_window_pids, find_main_window_for_executable,
-    is_main_window, is_process_elevated, is_window_valid, process_has_main_window,
-    process_id_for_hwnd, AppWindowEvent, WindowWatcher,
+    full_process_image_path_for_pid, is_main_window, is_process_elevated, is_window_valid,
+    process_has_main_window, process_id_for_hwnd, AppWindowEvent, WindowWatcher,
 };
 
 const ROUTE_RETRY_DELAYS: [Duration; 5] = [
@@ -390,8 +390,46 @@ impl BgwmApp {
         config.workspace_layout(workspace) == WorkspaceLayout::Tiled
     }
 
+    /// Places a window before it is visible, if it will stay in this workspace.
+    fn prepare_window(&self, hwnd: isize) {
+        if !self.is_tiled(self.current_workspace) {
+            return;
+        }
+        let Some(executable) = process_id_for_hwnd(hwnd).and_then(full_process_image_path_for_pid)
+        else {
+            return;
+        };
+        let leaves = self
+            .config
+            .lock()
+            .expect("config poisoned")
+            .app_rules
+            .iter()
+            .any(|rule| {
+                rule.workspace
+                    .is_some_and(|ws| ws != self.current_workspace)
+                    && matches_executable(&rule.executable, &executable)
+            });
+        if leaves || tiling::is_bgwm(&executable) {
+            return;
+        }
+        match virtual_desktop::current_workspace_id() {
+            Ok(workspace) => self.tiler.prepare(workspace, hwnd),
+            Err(e) => debug!("cannot prepare a window: {e}"),
+        }
+    }
+
+    /// The user is already looking at the change, so nothing else is waited for.
+    fn schedule_tiling_now(&mut self) {
+        self.tiling_due = Some(Instant::now());
+        self.tiling_check_pending = true;
+    }
+
     fn schedule_tiling(&mut self) {
-        self.tiling_due = Some(Instant::now() + TILING_DELAY);
+        let now = Instant::now();
+        if self.tiling_due.is_none_or(|due| due > now) {
+            self.tiling_due = Some(now + TILING_DELAY);
+        }
         self.tiling_check_pending = true;
     }
 
@@ -636,6 +674,7 @@ impl BgwmApp {
 
     fn handle_app_window_event(&mut self, event: AppWindowEvent) {
         match event {
+            AppWindowEvent::MainWindowOpening { hwnd } => self.prepare_window(hwnd),
             AppWindowEvent::WindowChanged { hwnd } => {
                 if self.tiler.tracks(hwnd) || is_main_window(HWND(hwnd as *mut _)) {
                     self.schedule_tiling();
@@ -663,7 +702,8 @@ impl BgwmApp {
                 });
             }
             AppWindowEvent::MainWindowShown { hwnd, executable } => {
-                self.schedule_tiling();
+                self.tiler.window_appeared(hwnd);
+                self.schedule_tiling_now();
                 self.focus_launched_window(hwnd, &executable);
                 let Some(pid) = process_id_for_hwnd(hwnd) else {
                     return;

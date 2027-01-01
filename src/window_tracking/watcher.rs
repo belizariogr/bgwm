@@ -7,16 +7,22 @@ use tracing::error;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, IsZoomed, CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_DESTROY,
-    EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
-    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GWL_STYLE,
-    OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WS_CHILD,
+    GetWindowLongPtrW, IsZoomed, CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE,
+    EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
+    EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+    EVENT_SYSTEM_MOVESIZEEND, GWL_STYLE, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WS_CHILD,
 };
 
-use super::{full_process_image_path_for_hwnd, is_main_window, process_id_for_hwnd};
+use super::{
+    full_process_image_path_for_hwnd, is_main_window, is_main_window_inner, process_id_for_hwnd,
+};
 
 #[derive(Debug, Clone)]
 pub enum AppWindowEvent {
+    /// A main window was created, or moved by its program, and is not visible yet.
+    MainWindowOpening {
+        hwnd: isize,
+    },
     MainWindowShown {
         hwnd: isize,
         executable: String,
@@ -35,7 +41,7 @@ pub enum AppWindowEvent {
 
 /// Ranges of events to listen to.
 const EVENTS: [(u32, u32); 5] = [
-    (EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE),
+    (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
     (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
     (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
     (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
@@ -80,6 +86,8 @@ struct Sink {
     tx: Sender<AppWindowEvent>,
     wake: Box<dyn Fn()>,
     maximized: HashSet<isize>,
+    /// Main windows that were created and not shown yet.
+    opening: HashSet<isize>,
 }
 
 thread_local! {
@@ -94,6 +102,7 @@ fn run_winevent_thread(
         tx,
         wake,
         maximized: HashSet::new(),
+        opening: HashSet::new(),
     }));
 
     let mut hooks = Vec::new();
@@ -168,10 +177,18 @@ impl Sink {
             // Too frequent to wake the main thread: a shown window is hidden first.
             EVENT_OBJECT_DESTROY => {
                 self.maximized.remove(&hwnd);
+                self.opening.remove(&hwnd);
                 let pid = process_id_for_hwnd(hwnd);
                 let _ = self.tx.send(AppWindowEvent::WindowDestroyed { pid, hwnd });
             }
+            EVENT_OBJECT_CREATE => {
+                if is_top_level(window) && is_main_window_inner(window, false) {
+                    self.opening.insert(hwnd);
+                    self.send(AppWindowEvent::MainWindowOpening { hwnd });
+                }
+            }
             EVENT_OBJECT_SHOW => {
+                self.opening.remove(&hwnd);
                 if !is_main_window(window) {
                     return;
                 }
@@ -181,6 +198,10 @@ impl Sink {
             }
             // Comes for every step of a movement. Only this change has no event of its own.
             EVENT_OBJECT_LOCATIONCHANGE => {
+                if self.opening.contains(&hwnd) {
+                    self.send(AppWindowEvent::MainWindowOpening { hwnd });
+                    return;
+                }
                 // SAFETY: no preconditions.
                 let maximized = unsafe { IsZoomed(window) }.as_bool();
                 let changed = if maximized {
@@ -277,6 +298,9 @@ mod tests {
             let _ = unsafe { ShowWindow(window, command) };
         };
 
+        assert!(events()
+            .iter()
+            .any(|e| matches!(e, AppWindowEvent::MainWindowOpening { hwnd } if *hwnd == ours)));
         show(SW_SHOWNOACTIVATE);
         assert!(events()
             .iter()

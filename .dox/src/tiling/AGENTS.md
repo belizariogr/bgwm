@@ -36,8 +36,14 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   second that also covers programs that maximize themselves late.
 - **The order belongs to the desktop's identifier, not its number**, so that moving or removing
   workspaces does not mix it up. It is not saved to disk, as window handles do not outlive a session.
-- **Arranged 30 ms after the last event, and checked again 250 ms later.** Opening and switching
-  send many events, and some programs move their window right after showing it.
+- **A new window is placed before it is visible** (user: jumping into place after appearing is an
+  unpleasant flicker). Programs create the window hidden, Explorer 100 to 300 ms before showing it,
+  so it is moved when created and again if the program moves it. Hiding it instead is not possible:
+  Windows denies `DWMWA_CLOAK` on windows of other programs.
+- **The other windows make room only when the new one appears**, and at once. A hidden window may
+  never appear.
+- **Other changes are arranged 30 ms after the last event, and everything is checked again 250 ms
+  later.** Switching sends many events, and some programs move their window right after showing it.
 - **A window with a pending app rule waits**, so it is not tiled in a workspace it is about to leave.
 - **Windows that run as administrator float if BGWM does not run as one.** Windows refuses to move
   them, and a tile for them would be a hole. Starting BGWM with Windows solves it.
@@ -51,6 +57,9 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   neighbor.
 - Known limit: `Win+Left/Right` moves a tile without an event of its own, so it returns to its place
   only at the next change.
+
+- Known limit: a program that is busy until its window appears (e.g. Notepad) obeys a few
+  milliseconds late, and one that opens maximized is restored after appearing.
 
 ## Verification
 

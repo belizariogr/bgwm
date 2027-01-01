@@ -4,7 +4,6 @@ mod layout;
 mod window;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use tracing::debug;
@@ -18,6 +17,10 @@ use layout::{fibonacci, Rect};
 /// window maximized later was maximized by the user and is left alone.
 const OPENING_TIME: Duration = Duration::from_secs(1);
 
+/// How long a window that just appeared counts as part of the current workspace although Windows
+/// does not know its workspace yet.
+const UNKNOWN_WORKSPACE_TIME: Duration = Duration::from_millis(200);
+
 #[derive(Debug, Clone, Copy)]
 struct Tile {
     hwnd: isize,
@@ -30,6 +33,8 @@ pub struct Tiler {
     workspaces: HashMap<u128, Vec<Tile>>,
     /// Windows that Windows does not let BGWM move.
     refused: HashSet<isize>,
+    /// When each window appeared. Only recent ones.
+    appeared: HashMap<isize, Instant>,
     work_areas: Vec<Rect>,
 }
 
@@ -44,6 +49,7 @@ impl Tiler {
     /// For a window that was destroyed. Returns true if it had a place.
     pub fn forget_window(&mut self, hwnd: isize) -> bool {
         self.refused.remove(&hwnd);
+        self.appeared.remove(&hwnd);
         let tracked = self.tracks(hwnd);
         for tiles in self.workspaces.values_mut() {
             tiles.retain(|tile| tile.hwnd != hwnd);
@@ -64,13 +70,48 @@ impl Tiler {
         changed
     }
 
+    /// Puts a window that is not visible yet where it will go, so that it does not jump there
+    /// after appearing. The others only make room once it appears, as it may never do.
+    pub fn prepare(&self, workspace: u128, hwnd: isize) {
+        if self.tracks(hwnd)
+            || self.refused.contains(&hwnd)
+            || !window::is_resizable(hwnd)
+            || window::is_maximized(hwnd)
+        {
+            return;
+        }
+        let Some(area) = window::work_area(hwnd) else {
+            return;
+        };
+        let neighbors = self
+            .workspaces
+            .get(&workspace)
+            .into_iter()
+            .flatten()
+            .filter(|tile| {
+                window::is_shown(tile.hwnd) && window::work_area(tile.hwnd) == Some(area)
+            })
+            .count();
+        if let Some(target) = fibonacci(area, neighbors + 1).last() {
+            window::place(hwnd, *target);
+        }
+    }
+
+    pub fn window_appeared(&mut self, hwnd: isize) {
+        self.appeared.insert(hwnd, Instant::now());
+    }
+
     /// Puts the windows of the current workspace, which is `workspace`, in their places.
     pub fn arrange(&mut self, workspace: u128) {
+        self.appeared
+            .retain(|_, since| since.elapsed() < UNKNOWN_WORKSPACE_TIME);
+        let appeared = &self.appeared;
+        let belongs = |hwnd| belongs_to_current_workspace(hwnd, appeared.contains_key(&hwnd));
         let tiles = self.workspaces.entry(workspace).or_default();
         update(
             tiles,
-            |hwnd| is_window_valid(hwnd) && belongs_to_current_workspace(hwnd),
-            &tileable_windows(&self.refused),
+            |hwnd| is_window_valid(hwnd) && belongs(hwnd),
+            &tileable_windows(&self.refused, belongs),
         );
 
         loop {
@@ -111,8 +152,9 @@ fn is_enlarged_by_user(tile: &Tile) -> bool {
 }
 
 /// Windows shown on every workspace float, as each workspace has its own layout.
-fn belongs_to_current_workspace(hwnd: isize) -> bool {
-    virtual_desktop::is_on_current_workspace(hwnd) && !virtual_desktop::is_on_all_workspaces(hwnd)
+fn belongs_to_current_workspace(hwnd: isize, just_appeared: bool) -> bool {
+    virtual_desktop::is_on_current_workspace(hwnd).unwrap_or(just_appeared)
+        && !virtual_desktop::is_on_all_workspaces(hwnd)
 }
 
 /// Windows that stay keep their order, and new ones go last.
@@ -129,8 +171,7 @@ fn update(tiles: &mut Vec<Tile>, stays: impl Fn(isize) -> bool, open: &[isize]) 
 }
 
 /// Windows of the current workspace that can have a tile, the last used first.
-fn tileable_windows(refused: &HashSet<isize>) -> Vec<isize> {
-    let bgwm = std::env::current_exe().unwrap_or_else(|_| PathBuf::new());
+fn tileable_windows(refused: &HashSet<isize>, belongs: impl Fn(isize) -> bool) -> Vec<isize> {
     enumerate_main_windows()
         .into_iter()
         .filter(|info| {
@@ -138,11 +179,17 @@ fn tileable_windows(refused: &HashSet<isize>) -> Vec<isize> {
                 && window::is_resizable(info.hwnd)
                 && window::is_shown(info.hwnd)
                 // The settings window is a separate process.
-                && !matches_executable(&bgwm.to_string_lossy(), &info.executable_path)
-                && belongs_to_current_workspace(info.hwnd)
+                && !is_bgwm(&info.executable_path)
+                && belongs(info.hwnd)
         })
         .map(|info| info.hwnd)
         .collect()
+}
+
+/// Whether the program is BGWM itself.
+pub fn is_bgwm(executable: &str) -> bool {
+    std::env::current_exe()
+        .is_ok_and(|bgwm| matches_executable(&bgwm.to_string_lossy(), executable))
 }
 
 #[cfg(test)]
