@@ -62,6 +62,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Resize two tiles, close one and open it again: the split is back in the middle. Same with a program that closes to the tray.
 - [ ] Drag an edge next to the border of the screen: it returns to its place when released.
 - [ ] Drag a tile by its title over another one: that one moves at once to the free place, and a border in the accent color shows where the dragged one will go. Going on to a third tile, the second goes back. On release the window goes to the border and the border disappears.
+- [ ] Drag the only tile of a workspace: no border appears, and it goes back on release.
 - [ ] Drag a tile over another and back to its own place, or press Esc: everything goes back.
 - [ ] With two monitors, drop a tile on one of the other monitor: they swap. On an empty monitor, it stays there.
 - [ ] Change both values of **Spacing** and save: the open windows move at once, with the same space on every side and between windows. With 0 they touch each other and the edges.

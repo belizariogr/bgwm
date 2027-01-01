@@ -280,7 +280,8 @@ impl Tiler {
             }
         };
 
-        if drag.highlight.is_none() {
+        // A window alone has nowhere else to go.
+        if drag.highlight.is_none() && drag.slots.len() > 1 {
             drag.highlight = Highlight::new()
                 .inspect_err(|e| debug!("cannot show where the window will go: {e}"))
                 .ok();

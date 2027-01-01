@@ -49,7 +49,7 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   two windows are swapped and passing over others leaves no trace. While a window is being moved
   nothing else is arranged.
 - **The border is a window of BGWM** with the accent color, in front of everything and transparent to the
-  mouse. It exists only during the drag.
+  mouse. It exists only during the drag, and not for a window alone in the workspace (user).
 - **Moving changes two opposite edges, and resizing never does.** That tells them apart, as Windows
   sends the same events for both.
 - **New windows go last.** When a workspace is tiled for the first time, the last used goes first.
