@@ -61,9 +61,9 @@ pub struct AppRule {
 #[serde(rename_all = "lowercase")]
 pub enum WorkspaceLayout {
     /// Where the user and the programs put them.
-    #[default]
     Floating,
     /// Arranged by BGWM so that they share the screen.
+    #[default]
     Tiled,
 }
 
@@ -101,7 +101,7 @@ pub struct Config {
     /// Missing/empty means the workspace number is rendered instead.
     #[serde(default)]
     pub workspace_icons: HashMap<String, String>,
-    /// 1-based workspace index → layout. Missing means floating.
+    /// 1-based workspace index → layout. Missing means tiled.
     #[serde(default)]
     pub workspace_layouts: HashMap<String, WorkspaceLayout>,
     /// Executables (see `matches_executable`) of which only the first window of
@@ -617,7 +617,7 @@ mod tests {
         let config: Config = serde_json::from_str(&json).unwrap();
         assert_eq!(config.settings_window, SettingsWindow::default());
         assert_eq!(config.startup, StartupSettings::default());
-        assert_eq!(config.workspace_layout(1), WorkspaceLayout::Floating);
+        assert_eq!(config.workspace_layout(1), WorkspaceLayout::Tiled);
         config.validate().unwrap();
     }
 
@@ -626,13 +626,13 @@ mod tests {
         let mut config = Config::default();
         config
             .workspace_layouts
-            .insert("2".into(), WorkspaceLayout::Tiled);
+            .insert("2".into(), WorkspaceLayout::Floating);
         let json = serde_json::to_string(&config).unwrap();
-        assert!(json.contains(r#""workspace_layouts":{"2":"tiled"}"#));
+        assert!(json.contains(r#""workspace_layouts":{"2":"floating"}"#));
         let loaded: Config = serde_json::from_str(&json).unwrap();
         loaded.validate().unwrap();
-        assert_eq!(loaded.workspace_layout(1), WorkspaceLayout::Floating);
-        assert_eq!(loaded.workspace_layout(2), WorkspaceLayout::Tiled);
+        assert_eq!(loaded.workspace_layout(1), WorkspaceLayout::Tiled);
+        assert_eq!(loaded.workspace_layout(2), WorkspaceLayout::Floating);
     }
 
     #[test]

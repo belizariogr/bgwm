@@ -50,7 +50,8 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 
 ## Tiling (Settings > Tiling)
 
-- [ ] Set a workspace to **Tiled** and save: its windows are arranged at once; other workspaces do not change.
+- [ ] Without `config.json`, and in a new workspace: windows are tiled.
+- [ ] Set a workspace from **Floating** to **Tiled** and save: its windows are arranged at once; other workspaces do not change.
 - [ ] Open windows one by one: the 1st takes the screen, the 2nd the right half, the 3rd the lower half of that column, the 4th the right half of that.
 - [ ] Open Explorer and other programs there: the window appears already in its place, without jumping.
 - [ ] No gaps or overlaps between windows, nor with the taskbar, also with the display scaled (e.g. 150%).

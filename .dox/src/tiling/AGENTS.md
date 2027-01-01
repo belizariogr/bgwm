@@ -26,8 +26,8 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 
 ## Decisions
 
-- **Each workspace is floating or tiled, and floating is the default** (user). Without configuration
-  nothing changes.
+- **Each workspace is floating or tiled, and tiled is the default** (user), also for those that the user
+  never configured before an update. It was floating at first, so that nothing changed by itself.
 - **Fibonacci layout** (user): the first window takes the screen, the second the right half, the
   third the lower half of that column, and so on. It always continues towards the bottom right corner
   instead of turning in a spiral, so existing windows are only halved and never change sides.
