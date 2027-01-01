@@ -2,11 +2,12 @@
 
 ## Purpose
 
-`testing.md` lists the checks that need a real Windows desktop.
+`testing.md` lists the checks that need a real Windows desktop. `tiling-plan.md` tells how to continue
+the tiling work.
 
 ## Ownership
 
-- Owns: the manual checklist.
+- Owns: the manual checklist, and the plan of work in progress.
 - Does not own: decisions and contracts (`.dox/`), the roadmap (root `AGENTS.md`), user
   documentation (`README.md`).
 

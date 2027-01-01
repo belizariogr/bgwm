@@ -154,7 +154,7 @@ Update checkboxes as work completes. Do not mark done without implemented, revie
 
 #### Phase 8 — Tiling
 
-Each step is committed and tested by the user before the next one starts.
+Each step is committed and tested by the user before the next one starts. Details: `docs/tiling-plan.md`.
 
 - [x] Step 1: each workspace is floating or tiled; tiled windows are arranged in the Fibonacci layout
 - [ ] Step 2: outer spacing (around the block) and inner spacing (between windows)
