@@ -1,5 +1,7 @@
 //! Where each window goes. Pure arithmetic.
 
+use std::collections::HashMap;
+
 use crate::config::TilingSpacing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -158,6 +160,44 @@ impl Layout {
         if let Some(root) = &mut self.0 {
             root.swap(one, other);
         }
+    }
+
+    /// Like `swap`, but each takes its size along, in the direction of the split between them.
+    /// Returns false if no split is between them.
+    pub fn swap_with_sizes(&mut self, one: isize, other: isize, screen: &Screen) -> bool {
+        let Some(direction) = self.direction_between(one, other, screen) else {
+            return false;
+        };
+        let sizes: HashMap<isize, i32> = self
+            .places(screen)
+            .into_iter()
+            .map(|(hwnd, place)| {
+                let (start, end) = place.range(direction);
+                (hwnd, end - start)
+            })
+            .collect();
+        self.swap(one, other);
+        let Some(mut node) = self.0.as_mut() else {
+            return false;
+        };
+        let mut expected = FIRST_DIRECTION;
+        // Splits around both of them stay as they are.
+        while let Node::Split(split) = node {
+            let is_first = split.part_with(one).1;
+            if split.part_with(other).1 != is_first {
+                split.fit(&sizes, (one, other), direction, expected, screen);
+                break;
+            }
+            if split.is_visible(screen) {
+                expected = split.direction(expected).other();
+            }
+            node = if is_first {
+                &mut split.first
+            } else {
+                &mut split.second
+            };
+        }
+        true
     }
 
     /// Takes `hwnd` from its place and gives it the second half of `target`.
@@ -389,6 +429,21 @@ impl Node {
         part.resize(hwnd, edges, direction, (area, inside), screen);
     }
 
+    /// Gives windows their `sizes` in one direction, and returns the size that this needs.
+    fn fit(
+        &mut self,
+        sizes: &HashMap<isize, i32>,
+        swapped: (isize, isize),
+        direction: Direction,
+        expected: Direction,
+        screen: &Screen,
+    ) -> i32 {
+        match self {
+            Self::Window(hwnd) => sizes.get(hwnd).copied().unwrap_or(0),
+            Self::Split(split) => split.fit(sizes, swapped, direction, expected, screen),
+        }
+    }
+
     /// Whether a split in here holds the end of the window, or its start if not `end`.
     fn holds_edge(
         &self,
@@ -412,6 +467,44 @@ impl Node {
 }
 
 impl Split {
+    /// See `Node::fit`.
+    fn fit(
+        &mut self,
+        sizes: &HashMap<isize, i32>,
+        swapped: (isize, isize),
+        direction: Direction,
+        expected: Direction,
+        screen: &Screen,
+    ) -> i32 {
+        if !self.is_visible(screen) {
+            let shown = if self.first.is_shown(screen) {
+                &mut self.first
+            } else {
+                &mut self.second
+            };
+            return shown.fit(sizes, swapped, direction, expected, screen);
+        }
+        let own = self.direction(expected);
+        let first = self
+            .first
+            .fit(sizes, swapped, direction, own.other(), screen);
+        let second = self
+            .second
+            .fit(sizes, swapped, direction, own.other(), screen);
+        if own == direction {
+            let size = first + second;
+            self.share = (f64::from(first) / f64::from(size.max(1)))
+                .clamp(SMALLEST_SHARE, 1.0 - SMALLEST_SHARE);
+            return size + fitting(screen.spacing.inner, size);
+        }
+        // Both parts have the same size in this direction: the swapped window decides it.
+        if self.second.contains(swapped.0) || self.second.contains(swapped.1) {
+            second
+        } else {
+            first
+        }
+    }
+
     /// Whether it separates something. If one part is hidden, the other takes everything.
     fn is_visible(&self, screen: &Screen) -> bool {
         self.first.is_shown(screen) && self.second.is_shown(screen)
@@ -565,6 +658,69 @@ mod tests {
         assert_eq!(three.windows(), [3, 2, 1]);
         three.swap(3, 1);
         assert_eq!(three, layout(3));
+    }
+
+    fn sizes(layout: &Layout, screen: &Screen, direction: Direction) -> Vec<(isize, i32)> {
+        layout
+            .places(screen)
+            .into_iter()
+            .map(|(hwnd, place)| {
+                let (start, end) = place.range(direction);
+                (hwnd, end - start)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn swapped_windows_take_their_sizes_along() {
+        let screen = screen(8, 8);
+        for direction in [Direction::SideBySide, Direction::Stacked] {
+            let mut two = layout(1);
+            two.0.as_mut().unwrap().split(2, Some(direction));
+            if let Some(Node::Split(split)) = &mut two.0 {
+                split.share = 0.3;
+            }
+            let before = two.clone();
+            let mut expected = sizes(&two, &screen, direction);
+            expected.reverse();
+            assert!(two.swap_with_sizes(1, 2, &screen));
+            assert_eq!(sizes(&two, &screen, direction), expected);
+            assert!(two.swap_with_sizes(1, 2, &screen));
+            assert_eq!(two.places(&screen), before.places(&screen));
+        }
+    }
+
+    #[test]
+    fn swapping_with_a_window_of_a_column_keeps_the_width() {
+        let screen = screen(8, 8);
+        let mut three = layout(3);
+        if let Some(Node::Split(split)) = &mut three.0 {
+            split.share = 0.3;
+        }
+        let width = |layout: &Layout, hwnd: isize| {
+            let all = sizes(layout, &screen, Direction::SideBySide);
+            all.into_iter().find(|(other, _)| *other == hwnd).unwrap().1
+        };
+        let (narrow, wide) = (width(&three, 1), width(&three, 2));
+        assert!(narrow < wide);
+        assert!(three.swap_with_sizes(1, 2, &screen));
+        assert_eq!(three.windows(), [2, 1, 3]);
+        assert_eq!(
+            [2, 1, 3].map(|hwnd| width(&three, hwnd)),
+            [wide, narrow, narrow]
+        );
+    }
+
+    #[test]
+    fn swapping_in_a_row_of_three_keeps_every_width() {
+        let screen = screen(8, 8);
+        let mut row = layout(2);
+        row.divide(2, 3, Direction::SideBySide);
+        let mut before = sizes(&row, &screen, Direction::SideBySide);
+        assert!(row.swap_with_sizes(1, 3, &screen));
+        before.reverse();
+        assert_eq!(sizes(&row, &screen, Direction::SideBySide), before);
+        assert!(!row.swap_with_sizes(1, 9, &screen));
     }
 
     #[test]

@@ -444,7 +444,17 @@ impl Tiler {
                     }
                 }
             }
-            Goal::Swap(other) => swap(&mut layouts, drag.hwnd, other),
+            Goal::Swap(other) => {
+                let has_swapped = self.screen(drag.monitor).is_some_and(|screen| {
+                    layouts
+                        .get_mut(&drag.monitor)
+                        .is_some_and(|layout| layout.swap_with_sizes(drag.hwnd, other, &screen))
+                });
+                // On different monitors each takes the size of its new place.
+                if !has_swapped {
+                    swap(&mut layouts, drag.hwnd, other);
+                }
+            }
         }
         for (monitor, layout) in layouts {
             self.layouts.insert((drag.workspace, monitor), layout);

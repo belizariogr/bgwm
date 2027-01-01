@@ -62,6 +62,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Resize two tiles, close one and open it again: the split is back in the middle. Same with a program that closes to the tray.
 - [ ] Drag an edge next to the border of the screen: it returns to its place when released.
 - [ ] Two tiles side by side: drag one straight over the other. They swap. With the mouse in the lower corner of the other that is away from the dragged one, they become stacked, with the dragged one below, and the border shows it. Same from either window.
+- [ ] Two tiles side by side, one narrower: swap them by dragging either one. Each keeps its width. Same with the heights of stacked ones.
 - [ ] Two stacked tiles: drag the lower one over the middle of the upper one. They swap. In the upper left or upper right corner they become side by side, with the dragged one on that side. Dragging the upper one, the same with the lower corners.
 - [ ] Three tiles: drag the last over the lower left corner of the first. Only the first block is divided.
 - [ ] With two stacked tiles, close one and open it again: they are side by side.

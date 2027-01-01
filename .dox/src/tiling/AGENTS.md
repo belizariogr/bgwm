@@ -63,6 +63,8 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
     the width. They end side by side, with the dragged one on that side.
   - Rejected by the user: half of the block, the first quarter and the whole lowest quarter when side by
     side, and the whole highest quarter when stacked, as they inverted when the user only wanted to swap.
+- **Swapped windows keep their sizes** (user), in the direction of the split between them: moving is not
+  resizing. In the other direction, and between monitors, each takes the size of its new place.
 - **Windows of different monitors only swap**, as they have no split in common.
 - **Moving changes two opposite edges, and resizing never does.** That tells them apart, as Windows
   sends the same events for both. The first step decides, as Windows may stretch a resized window to the
