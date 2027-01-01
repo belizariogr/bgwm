@@ -66,10 +66,10 @@ working for everything else.
 - **Holding Win and dragging a window from anywhere moves it** (user). Off by default, and the mouse hook
   exists only while it is on, as it sees every mouse event. The program does not get the click. Windows
   in full screen are left alone, for games.
-- **The right button resizes instead** (user), always the right and the bottom edge, wherever the mouse is. In
-  a tile without a neighbor on that side the change is undone at the end, as with the mouse on the edge.
-- **A tile that takes the whole width or height is not resized in that direction** (user). The tiler tells
-  it when the drag starts (`keep_size`).
+- **The right button resizes instead** (user): the right and the bottom edge, wherever the mouse is.
+- **The last tile at the right or at the bottom is resized by its left or top edge** (user), as the other is
+  the end of the screen. One that takes the whole width or height is not resized in that direction. The
+  tiler tells the edges when the drag starts (`set_resized_edges`).
 - **BGWM moves the window itself, on a thread of its own.** The move of Windows needs the click that the
   program must not get. It sends the same events as a normal drag, so tiles swap and divide as usual.
 - **A Win key that was silent for 10 seconds does not count as held** for the mouse, or a missed release

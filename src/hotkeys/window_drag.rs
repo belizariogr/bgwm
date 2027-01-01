@@ -5,7 +5,7 @@
 //! window did not get the click, and the click must not reach the program.
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,9 +35,9 @@ const MIN_SIZE: i32 = 64;
 static DRAGGED: AtomicIsize = AtomicIsize::new(0);
 static RELEASED: AtomicBool = AtomicBool::new(false);
 static CANCELED: AtomicBool = AtomicBool::new(false);
-/// Directions in which the window must not be resized.
-static KEEPS_WIDTH: AtomicBool = AtomicBool::new(false);
-static KEEPS_HEIGHT: AtomicBool = AtomicBool::new(false);
+/// Edges that follow the mouse in a resize, as `Edge` numbers.
+static EDGE_X: AtomicU8 = AtomicU8::new(Edge::Far as u8);
+static EDGE_Y: AtomicU8 = AtomicU8::new(Edge::Far as u8);
 
 pub(super) type OnDrag = Arc<Mutex<dyn Fn(AppWindowEvent) + Send>>;
 
@@ -58,8 +58,37 @@ struct Hidden {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Action {
     Move,
-    /// Only the right and the bottom edges.
-    Resize,
+    /// Horizontally and vertically.
+    Resize(Edge, Edge),
+}
+
+/// The edge that a resize moves in one direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Edge {
+    /// Right or bottom.
+    Far,
+    /// Left or top.
+    Near,
+    Neither,
+}
+
+impl Edge {
+    fn load(from: &AtomicU8) -> Self {
+        match from.load(Ordering::Acquire) {
+            n if n == Self::Near as u8 => Self::Near,
+            n if n == Self::Neither as u8 => Self::Neither,
+            _ => Self::Far,
+        }
+    }
+
+    fn drag(self, (near, far): (i32, i32), offset: i32) -> (i32, i32) {
+        match self {
+            Self::Far => (near, (far + offset).max(near + MIN_SIZE)),
+            Self::Near => ((near + offset).min(far - MIN_SIZE), far),
+            Self::Neither => (near, far),
+        }
+    }
 }
 
 pub fn is_dragging(hwnd: isize) -> bool {
@@ -72,10 +101,10 @@ pub fn is_any_dragged() -> bool {
 }
 
 /// For a resize that has just started. A step made before this is corrected by the next one.
-pub fn keep_size(hwnd: isize, width: bool, height: bool) {
+pub fn set_resized_edges(hwnd: isize, horizontal: Edge, vertical: Edge) {
     if is_dragging(hwnd) {
-        KEEPS_WIDTH.store(width, Ordering::Release);
-        KEEPS_HEIGHT.store(height, Ordering::Release);
+        EDGE_X.store(horizontal as u8, Ordering::Release);
+        EDGE_Y.store(vertical as u8, Ordering::Release);
     }
 }
 
@@ -141,7 +170,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
                     hidden.left = on_press(Action::Move, event.pt, event.time);
                     hidden.left
                 } else {
-                    hidden.right = on_press(Action::Resize, event.pt, event.time);
+                    hidden.right =
+                        on_press(Action::Resize(Edge::Far, Edge::Far), event.pt, event.time);
                     hidden.right
                 };
                 HIDES_RELEASE.set(hidden);
@@ -183,7 +213,7 @@ fn on_press(action: Action, cursor: POINT, time: u32) -> bool {
     if !(is_main_window(window) || is_dialog(window)) || is_full_screen(window) {
         return false;
     }
-    if action == Action::Resize && !is_resizable(window) {
+    if action != Action::Move && !is_resizable(window) {
         return false;
     }
     let Some(on_drag) = ON_DRAG.with_borrow(Clone::clone) else {
@@ -193,8 +223,8 @@ fn on_press(action: Action, cursor: POINT, time: u32) -> bool {
     let hwnd = window.0 as isize;
     RELEASED.store(false, Ordering::Release);
     CANCELED.store(false, Ordering::Release);
-    KEEPS_WIDTH.store(false, Ordering::Release);
-    KEEPS_HEIGHT.store(false, Ordering::Release);
+    EDGE_X.store(Edge::Far as u8, Ordering::Release);
+    EDGE_Y.store(Edge::Far as u8, Ordering::Release);
     DRAGGED.store(hwnd, Ordering::Release);
     let spawned = std::thread::Builder::new()
         .name("window-drag".into())
@@ -218,7 +248,7 @@ fn on_press(action: Action, cursor: POINT, time: u32) -> bool {
 }
 
 /// Moves or resizes the window with the mouse until the button is released.
-fn follow(action: Action, hwnd: isize, start: POINT, changed: impl Fn()) {
+fn follow(mut action: Action, hwnd: isize, start: POINT, changed: impl Fn()) {
     let window = HWND(hwnd as *mut _);
     if let Err(e) = virtual_desktop::focus_window(hwnd) {
         debug!("could not activate the dragged window: {e}");
@@ -242,11 +272,13 @@ fn follow(action: Action, hwnd: isize, start: POINT, changed: impl Fn()) {
             return;
         }
         let mut offset = (cursor.x - start.x, cursor.y - start.y);
-        if action == Action::Resize {
-            if KEEPS_WIDTH.load(Ordering::Acquire) {
+        if let Action::Resize(horizontal, vertical) = &mut action {
+            *horizontal = Edge::load(&EDGE_X);
+            *vertical = Edge::load(&EDGE_Y);
+            if *horizontal == Edge::Neither {
                 offset.0 = 0;
             }
-            if KEEPS_HEIGHT.load(Ordering::Acquire) {
+            if *vertical == Edge::Neither {
                 offset.1 = 0;
             }
         }
@@ -264,7 +296,7 @@ fn follow(action: Action, hwnd: isize, start: POINT, changed: impl Fn()) {
                     rect(window).map(|restored| under_cursor(before, restored, (start.x, start.y)))
                 }
                 // A maximized window keeps its size and only stops being maximized.
-                Action::Move | Action::Resize => Some(before),
+                Action::Move | Action::Resize(..) => Some(before),
             };
         }
         if let Some(origin) = origin {
@@ -301,11 +333,16 @@ fn dragged(action: Action, origin: RECT, (x, y): (i32, i32)) -> RECT {
             right: origin.right + x,
             bottom: origin.bottom + y,
         },
-        Action::Resize => RECT {
-            right: (origin.right + x).max(origin.left + MIN_SIZE),
-            bottom: (origin.bottom + y).max(origin.top + MIN_SIZE),
-            ..origin
-        },
+        Action::Resize(horizontal, vertical) => {
+            let (left, right) = horizontal.drag((origin.left, origin.right), x);
+            let (top, bottom) = vertical.drag((origin.top, origin.bottom), y);
+            RECT {
+                left,
+                top,
+                right,
+                bottom,
+            }
+        }
     }
 }
 
@@ -340,20 +377,41 @@ fn place(action: Action, window: HWND, target: RECT) {
     let flags = match action {
         Action::Move => flags | SWP_NOSIZE | SWP_ASYNCWINDOWPOS,
         // Waits for the program, as drawing each size takes long and the steps would pile up.
-        Action::Resize => flags,
+        Action::Resize(..) => flags,
     };
-    // SAFETY: plain call on a handle that may be gone, which it tolerates.
-    let _ = unsafe {
-        SetWindowPos(
-            window,
-            None,
-            target.left,
-            target.top,
-            target.right - target.left,
-            target.bottom - target.top,
-            flags,
-        )
+    let set = |target: RECT| {
+        // SAFETY: plain call on a handle that may be gone, which it tolerates.
+        let _ = unsafe {
+            SetWindowPos(
+                window,
+                None,
+                target.left,
+                target.top,
+                target.right - target.left,
+                target.bottom - target.top,
+                flags,
+            )
+        };
     };
+    set(target);
+
+    // A window that does not get that small would be pushed to the right or down.
+    let Action::Resize(horizontal, vertical) = action else {
+        return;
+    };
+    let Some(now) = rect(window) else {
+        return;
+    };
+    let (mut x, mut y) = (0, 0);
+    if horizontal == Edge::Near {
+        x = target.right - now.right;
+    }
+    if vertical == Edge::Near {
+        y = target.bottom - now.bottom;
+    }
+    if (x, y) != (0, 0) {
+        set(dragged(Action::Move, now, (x, y)));
+    }
 }
 
 /// Resizing already waits, and the program may not accept the exact size.
@@ -403,14 +461,25 @@ mod tests {
             dragged(Action::Move, window, (-30, 20)),
             rect(70, 120, 470, 420)
         );
+        let resized = |horizontal, vertical, offset| {
+            dragged(Action::Resize(horizontal, vertical), window, offset)
+        };
         assert_eq!(
-            dragged(Action::Resize, window, (-30, 20)),
+            resized(Edge::Far, Edge::Far, (-30, 20)),
             rect(100, 100, 470, 420)
+        );
+        assert_eq!(
+            resized(Edge::Near, Edge::Near, (-30, 20)),
+            rect(70, 120, 500, 400)
+        );
+        assert_eq!(
+            resized(Edge::Near, Edge::Neither, (-30, 20)),
+            rect(70, 100, 500, 400)
         );
         // Never inside out.
         assert_eq!(
-            dragged(Action::Resize, window, (-900, -900)),
-            rect(100, 100, 164, 164)
+            resized(Edge::Far, Edge::Near, (-900, 900)),
+            rect(100, 336, 164, 400)
         );
     }
 }

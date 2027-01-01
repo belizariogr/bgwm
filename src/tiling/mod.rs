@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use tracing::debug;
 
 use crate::config::{matches_executable, TilingSpacing};
+use crate::hotkeys::Edge;
 use crate::virtual_desktop;
 use crate::window_tracking::{enumerate_main_windows, is_window_valid, MainWindowInfo};
 use first_windows::FirstWindows;
@@ -278,10 +279,10 @@ impl Tiler {
             .collect()
     }
 
-    /// Whether a tile takes the whole width and the whole height left for tiles on its monitor. There
-    /// is nothing to resize in such a direction.
-    pub fn fills_screen(&self, workspace: u128, hwnd: isize) -> (bool, bool) {
-        fills_screen(&self.slots(workspace), hwnd)
+    /// Which edges of a window follow the mouse when it is resized from anywhere: of a tile, those
+    /// next to another one.
+    pub fn edges_to_resize(&self, workspace: u128, hwnd: isize) -> (Edge, Edge) {
+        edges_to_resize(&self.slots(workspace), hwnd)
     }
 
     fn is_enlarged(&self, workspace: u128, hwnd: isize) -> bool {
@@ -732,20 +733,32 @@ impl Tiler {
     }
 }
 
-fn fills_screen(slots: &[Slot], hwnd: isize) -> (bool, bool) {
+fn edges_to_resize(slots: &[Slot], hwnd: isize) -> (Edge, Edge) {
     let Some(own) = slots.iter().find(|slot| slot.hwnd == hwnd) else {
-        return (false, false);
+        return (Edge::Far, Edge::Far);
     };
     // The tiles of a monitor always cover all of it together.
-    slots
-        .iter()
-        .filter(|slot| slot.monitor == own.monitor)
-        .fold((true, true), |(width, height), slot| {
-            (
-                width && own.place.left <= slot.place.left && own.place.right >= slot.place.right,
-                height && own.place.top <= slot.place.top && own.place.bottom >= slot.place.bottom,
-            )
-        })
+    let others = || {
+        slots
+            .iter()
+            .filter(|slot| slot.monitor == own.monitor)
+            .map(|slot| slot.place)
+    };
+    let edge = |is_last: bool, is_first: bool| match (is_last, is_first) {
+        (false, _) => Edge::Far,
+        (true, false) => Edge::Near,
+        (true, true) => Edge::Neither,
+    };
+    (
+        edge(
+            others().all(|other| own.place.right >= other.right),
+            others().all(|other| own.place.left <= other.left),
+        ),
+        edge(
+            others().all(|other| own.place.bottom >= other.bottom),
+            others().all(|other| own.place.top <= other.top),
+        ),
+    )
 }
 
 /// Undoes what would outlive BGWM: floating windows are no longer always in front.
@@ -850,7 +863,7 @@ mod tests {
     }
 
     #[test]
-    fn only_directions_with_a_neighbor_can_be_resized() {
+    fn edges_next_to_another_tile_are_resized() {
         let slot = |hwnd, monitor, left, top, right, bottom| Slot {
             hwnd,
             monitor,
@@ -868,13 +881,12 @@ mod tests {
             slot(3, 1, 500, 500, 1000, 1000),
             slot(4, 2, 1000, 0, 3000, 2000),
         ];
-        assert_eq!(fills_screen(&slots, 1), (false, true));
-        assert_eq!(fills_screen(&slots, 2), (false, false));
-        assert_eq!(fills_screen(&slots, 4), (true, true));
+        assert_eq!(edges_to_resize(&slots, 1), (Edge::Far, Edge::Neither));
+        assert_eq!(edges_to_resize(&slots, 2), (Edge::Near, Edge::Far));
+        assert_eq!(edges_to_resize(&slots, 3), (Edge::Near, Edge::Near));
+        assert_eq!(edges_to_resize(&slots, 4), (Edge::Neither, Edge::Neither));
         // A floating window.
-        assert_eq!(fills_screen(&slots, 9), (false, false));
-        let stacked = [slot(1, 1, 0, 0, 1000, 500), slot(2, 1, 0, 500, 1000, 1000)];
-        assert_eq!(fills_screen(&stacked, 1), (true, false));
+        assert_eq!(edges_to_resize(&slots, 9), (Edge::Far, Edge::Far));
     }
 
     fn slot(hwnd: isize, left: i32, top: i32) -> Slot {
