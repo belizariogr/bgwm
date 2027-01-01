@@ -521,7 +521,8 @@ mod tests {
             .window_hotkeys
             .insert(command.key().into(), "".into());
         config.add_missing_window_hotkeys();
-        assert!(config.window_bindings().unwrap().is_empty());
+        let bindings = config.window_bindings().unwrap();
+        assert!(bindings.iter().all(|(other, _)| *other != command));
     }
 
     #[test]

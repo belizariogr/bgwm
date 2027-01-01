@@ -84,6 +84,42 @@ impl Direction {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// The nearest of `others` on one side of `from`. Of those equally near, the one that shares most
+/// of the edge, and then the first.
+pub fn neighbor(
+    from: Rect,
+    side: Side,
+    others: impl Iterator<Item = (isize, Rect)>,
+) -> Option<isize> {
+    let (along, across) = match side {
+        Side::Left | Side::Right => (Direction::SideBySide, Direction::Stacked),
+        Side::Up | Side::Down => (Direction::Stacked, Direction::SideBySide),
+    };
+    let (start, end) = from.range(along);
+    let (first, last) = from.range(across);
+    others
+        .filter_map(|(hwnd, place)| {
+            let (other_start, other_end) = place.range(along);
+            let distance = match side {
+                Side::Left | Side::Up => start - other_end,
+                Side::Right | Side::Down => other_start - end,
+            };
+            let (other_first, other_last) = place.range(across);
+            let shared = last.min(other_last) - first.max(other_first);
+            (distance >= 0 && shared > 0).then_some((hwnd, (distance, -shared, other_first)))
+        })
+        .min_by_key(|(_, order)| *order)
+        .map(|(hwnd, _)| hwnd)
+}
+
 const FIRST_DIRECTION: Direction = Direction::SideBySide;
 /// Leaves something of both parts to grab with the mouse.
 const SMALLEST_SHARE: f64 = 0.1;
@@ -226,6 +262,32 @@ impl Layout {
         self.remove(hwnd);
         if let Some(target) = self.0.as_mut().and_then(|root| root.find(target)) {
             target.split(hwnd, Some(direction));
+        }
+    }
+
+    /// Inverts the split that the window shares with its neighbor.
+    pub fn flip(&mut self, hwnd: isize, screen: &Screen) {
+        let Some(mut node) = self.0.as_mut().filter(|root| root.contains(hwnd)) else {
+            return;
+        };
+        let mut expected = FIRST_DIRECTION;
+        while let Node::Split(split) = node {
+            let is_visible = split.is_visible(screen);
+            let direction = split.direction(expected);
+            let (part, is_first) = split.part_with(hwnd);
+            // Splits with a hidden part do not divide anything now.
+            if is_visible && !part.has_visible_split(hwnd, screen) {
+                split.chosen = Some(direction.other());
+                return;
+            }
+            if is_visible {
+                expected = direction.other();
+            }
+            node = if is_first {
+                &mut split.first
+            } else {
+                &mut split.second
+            };
         }
     }
 
@@ -462,6 +524,16 @@ impl Node {
         }
     }
 
+    /// Whether the window shares some of this space with another visible one.
+    fn has_visible_split(&self, hwnd: isize, screen: &Screen) -> bool {
+        match self {
+            Self::Window(_) => false,
+            Self::Split(split) => {
+                split.is_visible(screen) || split.part_with(hwnd).0.has_visible_split(hwnd, screen)
+            }
+        }
+    }
+
     /// Whether a split in here holds the end of the window, or its start if not `end`.
     fn holds_edge(
         &self,
@@ -675,6 +747,50 @@ mod tests {
         assert_eq!(screen.center(), rect(-500, 50, -100, 250));
         assert!(screen.overlaps(&rect(-10, 290, 50, 400)));
         assert!(!screen.overlaps(&rect(0, 0, 50, 50)));
+    }
+
+    #[test]
+    fn nearest_neighbor_on_each_side() {
+        // 1 | (2 / (3 | 4))
+        let places = layout(4).places(&plain());
+        let next = |hwnd: isize, side| {
+            let from = places.iter().find(|(other, _)| *other == hwnd).unwrap().1;
+            neighbor(from, side, places.iter().copied())
+        };
+        assert_eq!(next(1, Side::Right), Some(2));
+        assert_eq!(next(1, Side::Left), None);
+        assert_eq!(next(1, Side::Down), None);
+        assert_eq!(next(2, Side::Down), Some(3));
+        assert_eq!(next(2, Side::Left), Some(1));
+        assert_eq!(next(4, Side::Left), Some(3));
+        assert_eq!(next(4, Side::Up), Some(2));
+    }
+
+    #[test]
+    fn flipping_changes_only_the_closest_visible_split() {
+        let mut three = layout(3);
+        three.flip(3, &plain());
+        let direction =
+            |layout: &Layout, one, other| layout.direction_between(one, other, &plain());
+        assert_eq!(direction(&three, 2, 3), Some(Direction::SideBySide));
+        assert_eq!(direction(&three, 1, 2), Some(Direction::SideBySide));
+        three.flip(2, &plain());
+        assert_eq!(rects(&three, &plain()), rects(&layout(3), &plain()));
+
+        // With 3 hidden, the split around 2 is the one with 1.
+        let only_two = Screen {
+            is_shown: &|hwnd| hwnd != 3,
+            ..plain()
+        };
+        three.flip(2, &only_two);
+        assert_eq!(
+            three.direction_between(1, 2, &only_two),
+            Some(Direction::Stacked)
+        );
+
+        let mut one = layout(1);
+        one.flip(1, &plain());
+        assert_eq!(one, layout(1));
     }
 
     #[test]

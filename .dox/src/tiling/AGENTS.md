@@ -106,6 +106,9 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   Dialogs of tiled windows count as floating, or one could stay hidden behind a floating window.
 - **Not while a window is in full screen, nor for a floating window that is maximized or in full screen.**
   It would cover a video or a game, or hide all tiles.
+- **Hotkeys move a tile by swapping it with the nearest one on that side** (user), also of another
+  monitor. Of several equally near, the one that shares most of the edge, then the first.
+- **A hotkey flips the split closest to the window** (user). One whose other part is hidden is skipped.
 - **Windows raised by BGWM carry a mark** (a window property), so that those always on top by their own
   choice are left alone. It is undone when the window is tiled, in floating workspaces and when BGWM
   exits. After a crash the next BGWM finds the marks.

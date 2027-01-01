@@ -534,6 +534,8 @@ impl BgwmApp {
         };
         match command {
             WindowCommand::ToggleFloating => self.tiler.toggle_floating(workspace, hwnd),
+            WindowCommand::Move(side) => self.tiler.move_tile(workspace, hwnd, side),
+            WindowCommand::FlipSplit => self.tiler.flip_split(workspace, hwnd),
         }
         self.schedule_tiling_now();
     }

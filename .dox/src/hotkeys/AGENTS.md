@@ -42,6 +42,10 @@ working for everything else.
   remembered in `HKCU\Software\BGWM`, so the user's own entries are never removed.
 - **The hotkey thread has time-critical priority**: under load, a late hook lets Windows act.
 
+- **A default must not be a letter combo that Windows already owns**, if the letter alone with Win
+  matters: freeing `Win+Shift+R` would also take `Win+R` from Explorer. That is why flipping a split is
+  `Win+Shift+O`. Arrows cannot be freed, so they have no such effect.
+
 ## Work Guidance
 
 - Test Win alone and Win combos by hand after any change here (`docs/testing.md`, Hotkeys).

@@ -81,8 +81,10 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Float a window over tiles and click a tile: the floating one stays in front, without flicker. Same after switching workspaces and back, and the focus returns to the last used window.
 - [ ] With it floating, put a tile in full screen (F11, a video): nothing covers it. Leave full screen: the floating one is in front again. Maximize the floating one and go to a tile with Alt+Tab: the tile is visible.
 - [ ] Tile it again, set the workspace to **Floating**, or exit BGWM: the window no longer stays in front.
+- [ ] `Win+Shift+arrow` on a tile: it swaps with the nearest tile on that side, keeps its size in that direction and the focus. Without one there nothing happens. With two monitors, from the edge it swaps with a tile of the other one.
+- [ ] `Win+Shift+O` on a tile: it and its neighbor change between side by side and stacked. Alone it does nothing.
 - [ ] In a floating workspace that hotkey does nothing.
-- [ ] Change it in **Settings > Hotkeys > Window hotkeys**, or leave it empty: works after saving. With a hotkey already used, saving shows an error.
+- [ ] Change it in **Settings > Hotkeys > Application hotkeys**, or leave it empty: works after saving. With a hotkey already used, saving shows an error.
 - [ ] Add a program to **Tile only the first window**, e.g. WhatsApp: its main window is tiled and a call window floats with its own size. Same with the main window minimized or on another workspace.
 - [ ] List Notepad and open two windows (one process): the second floats. List `explorer.exe` and run `explorer.exe C:\Windows` twice (a process for each window): both are tiled.
 - [ ] Programs not in that list: all their windows are tiled.

@@ -555,8 +555,8 @@ impl SettingsApp {
     fn draw_window_hotkeys(&mut self, ui: &mut egui::Ui) {
         section_card(
             ui,
-            "Window hotkeys",
-            "For the focused window, in tiled workspaces. Leave one empty to turn it off.",
+            "Application hotkeys",
+            "They act on the focused window of a tiled workspace. Leave one empty to turn it off.",
             |ui| {
                 let spacing = ui.spacing().item_spacing.x;
                 let width = hotkey_binding_width(ui.available_width(), spacing);

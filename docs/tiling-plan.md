@@ -16,7 +16,7 @@ a release.
 
 ## State
 
-Steps 1 to 4 and 6 are done; step 1 is in `main` and approved by the user. Step 1: floating or tiled per
+Steps 1 to 6 are done; step 1 is in `main` and approved by the user. Step 1: floating or tiled per
 workspace, Fibonacci layout, windows placed before they are visible. Step 2: outer and inner spacing.
 Then resizing and swapping with the mouse.
 
@@ -37,18 +37,10 @@ user rejected that flicker.
 
 "Required" comes from the user. "Suggested" is open: decide, and record it in DOX.
 
-### Step 5: move with hotkeys
-
-- Required: hotkeys that move the focused window to another place in the layout, and one that flips its
-  split between side by side and stacked (`Layout::divide`).
-- New hotkeys go in `src/hotkeys/commands.rs`; config, settings and registration follow from it.
-- Suggested: one per direction, swapping with the nearest tile on that side of the same monitor
-  (`Layout::swap`). Keep the search for
-  the neighbor pure, in `layout.rs`.
-
 ### Step 7: resize with hotkeys
 
 - Required: hotkeys to grow and shrink windows.
+- New hotkeys go in `src/hotkeys/commands.rs`; config, settings and registration follow from it.
 - The parser has no `+`, `-` or other punctuation keys yet (`token_to_vk` in `src/hotkeys/parser.rs`).
 - Each split already has a share that resizing with the mouse changes (`Layout::resize`).
 - Suggested: reuse `Layout::resize`, moving the edge that the window shares with a neighbor.

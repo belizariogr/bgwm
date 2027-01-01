@@ -16,7 +16,8 @@ use crate::virtual_desktop;
 use crate::window_tracking::{enumerate_main_windows, is_window_valid, MainWindowInfo};
 use first_windows::FirstWindows;
 use highlight::Highlight;
-use layout::{is_move, Direction, Layout, Rect, Screen};
+pub use layout::Side;
+use layout::{is_move, neighbor, Direction, Layout, Rect, Screen};
 
 /// Some programs restore their last position, maximized or not, shortly after opening. A
 /// window maximized later was maximized by the user and is left alone.
@@ -487,15 +488,13 @@ impl Tiler {
                 }
             }
             Goal::Swap(other) => {
-                let has_swapped = self.screen(drag.monitor).is_some_and(|screen| {
-                    layouts
-                        .get_mut(&drag.monitor)
-                        .is_some_and(|layout| layout.swap_with_sizes(drag.hwnd, other, &screen))
-                });
-                // On different monitors each takes the size of its new place.
-                if !has_swapped {
-                    swap(&mut layouts, drag.hwnd, other);
-                }
+                let screen = self.screen(drag.monitor);
+                swap(
+                    &mut layouts,
+                    drag.hwnd,
+                    other,
+                    screen.map(|s| (drag.monitor, s)),
+                );
             }
         }
         for (monitor, layout) in layouts {
@@ -561,6 +560,63 @@ impl Tiler {
         });
         if let Some((_, place)) = places.into_iter().find(|(other, _)| *other == hwnd) {
             window::place(hwnd, place, false);
+        }
+    }
+
+    /// Swaps a tile with the nearest one on that side, which may be on another monitor. Takes effect
+    /// the next time the windows are arranged.
+    pub fn move_tile(&mut self, workspace: u128, hwnd: isize, side: Side) {
+        if self.drag.is_some() {
+            return;
+        }
+        let mut slots = self.slots(workspace);
+        slots.retain(|slot| !self.is_enlarged(workspace, slot.hwnd));
+        let Some(own) = slots.iter().find(|slot| slot.hwnd == hwnd) else {
+            return;
+        };
+        let others = slots.iter().map(|slot| (slot.hwnd, slot.place));
+        let Some(target) = neighbor(own.place, side, others)
+            .and_then(|other| slots.iter().find(|slot| slot.hwnd == other))
+        else {
+            return;
+        };
+        let mut layouts: HashMap<isize, Layout> = self
+            .monitors(workspace)
+            .map(|(monitor, layout)| (monitor, layout.clone()))
+            .collect();
+        let screen = self.screen(own.monitor);
+        swap(
+            &mut layouts,
+            hwnd,
+            target.hwnd,
+            screen.map(|screen| (own.monitor, screen)),
+        );
+        for (monitor, layout) in layouts {
+            self.layouts.insert((workspace, monitor), layout);
+        }
+        // Arranging must not find them on the old monitor.
+        let now = Instant::now();
+        self.dropped.insert(hwnd, (target.monitor, now));
+        self.dropped.insert(target.hwnd, (own.monitor, now));
+    }
+
+    /// Side by side becomes stacked and the other way around, for a tile and its neighbor.
+    pub fn flip_split(&mut self, workspace: u128, hwnd: isize) {
+        if self.drag.is_some() || self.is_enlarged(workspace, hwnd) {
+            return;
+        }
+        let Some(monitor) = self
+            .slots(workspace)
+            .iter()
+            .find(|slot| slot.hwnd == hwnd)
+            .map(|slot| slot.monitor)
+        else {
+            return;
+        };
+        let screen = self.screen(monitor);
+        if let (Some(screen), Some(layout)) = (screen, self.layouts.get_mut(&(workspace, monitor)))
+        {
+            layout.flip(hwnd, &screen);
         }
     }
 
@@ -648,8 +704,22 @@ fn belongs_to_current_workspace(hwnd: isize, just_appeared: bool) -> bool {
         && !virtual_desktop::is_on_all_workspaces(hwnd)
 }
 
-/// Two windows exchange places, on the same monitor or not.
-fn swap(layouts: &mut HashMap<isize, Layout>, one: isize, other: isize) {
+/// Two windows exchange places. `screen` is the monitor of the first one. If the other is there
+/// too they keep their sizes, otherwise each takes the size of its new place.
+fn swap(
+    layouts: &mut HashMap<isize, Layout>,
+    one: isize,
+    other: isize,
+    screen: Option<(isize, Screen)>,
+) {
+    let has_swapped = screen.is_some_and(|(monitor, screen)| {
+        layouts
+            .get_mut(&monitor)
+            .is_some_and(|layout| layout.swap_with_sizes(one, other, &screen))
+    });
+    if has_swapped {
+        return;
+    }
     for layout in layouts.values_mut() {
         layout.swap(one, other);
     }
@@ -784,9 +854,9 @@ mod tests {
             layout
         };
         let mut layouts = HashMap::from([(1, layout(&[1, 2])), (2, layout(&[3]))]);
-        swap(&mut layouts, 1, 2);
+        swap(&mut layouts, 1, 2, None);
         assert_eq!(layouts[&1].windows(), [2, 1]);
-        swap(&mut layouts, 1, 3);
+        swap(&mut layouts, 1, 3, None);
         assert_eq!(layouts[&1].windows(), [2, 3]);
         assert_eq!(layouts[&2].windows(), [1]);
     }

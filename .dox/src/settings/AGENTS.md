@@ -28,6 +28,9 @@ The `egui` window, in its own process, where the user configures BGWM.
 - **The program picker offers the file name for tiling and the full path for app rules.** Store apps,
   such as WhatsApp, live in a folder that changes with every update.
 
+- **All hotkeys that act on windows are in one section, Application hotkeys** (user), not one section for
+  each. It lists `WindowCommand::ALL`.
+
 ## Work Guidance
 
 - Build sections with `section_card` and rows with the grid helpers, so that tabs look alike.
