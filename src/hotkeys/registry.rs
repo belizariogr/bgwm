@@ -4,6 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+
+use super::parser::number_pad_key;
 use super::{Hotkey, Modifiers, WindowCommand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +20,17 @@ pub enum HotkeyAction {
 }
 
 impl HotkeyAction {
+    /// For the `+` or `-` of the number pad, which also type those of the number pad.
+    pub fn on_number_pad(&self) -> Self {
+        match self {
+            Self::Remap(Some((modifiers, key))) => {
+                let key = number_pad_key(VIRTUAL_KEY(*key)).map_or(*key, |key| key.0);
+                Self::Remap(Some((*modifiers, key)))
+            }
+            other => other.clone(),
+        }
+    }
+
     /// Turned off in floating workspaces.
     pub(super) fn needs_tiles(&self) -> bool {
         matches!(self, Self::Window(command) if !command.works_without_tiles())
@@ -79,12 +93,11 @@ impl Registry {
     }
 
     /// While off, window hotkeys keep their bindings but are not registered, so that Windows and
-    /// other programs get the combos.
-    pub fn set_window_hotkeys(&mut self, api: &mut impl HotkeyApi, on: bool) {
+    /// other programs get the combos. Returns true if anything was registered.
+    pub fn set_window_hotkeys(&mut self, api: &mut impl HotkeyApi, on: bool) -> bool {
         self.window_hotkeys_off = !on;
         if on {
-            self.claim(api);
-            return;
+            return self.claim(api);
         }
         for binding in self.bindings.values_mut() {
             if binding.action.needs_tiles() {
@@ -93,6 +106,7 @@ impl Registry {
                 }
             }
         }
+        false
     }
 
     /// Tries to register what is still missing. Returns true if anything was registered.
@@ -302,6 +316,22 @@ mod tests {
 
         reg.set_window_hotkeys(&mut win, true);
         assert!(win.id("Alt+Left").is_some());
+    }
+
+    #[test]
+    fn number_pad_twin_of_a_remap_types_its_number_pad_key() {
+        let twin = HotkeyAction::Remap(Some(combo("Shift+-"))).on_number_pad();
+        let minus = Hotkey::parse("Shift+-").unwrap().on_number_pad().unwrap();
+        assert_eq!(
+            twin,
+            HotkeyAction::Remap(Some((minus.modifiers, minus.key.0)))
+        );
+        for other in [
+            HotkeyAction::Remap(Some(combo("F5"))),
+            HotkeyAction::Remap(None),
+        ] {
+            assert_eq!(other.on_number_pad(), other);
+        }
     }
 
     #[test]

@@ -61,6 +61,8 @@ working for everything else.
   1.1.0, whose setting is not converted (user). Other modifiers alone are refused: they always reach Windows.
 - **Remaps are not registered with `RegisterHotKey`**, only hooked. Registration would also catch the keys that
   another remap types, and two swapped keys would never end. So in elevated windows they need an elevated BGWM.
+- **A remapped key without modifiers is also remapped with them**, and they are kept: with A and B swapped,
+  `Shift+A` is `Shift+B`. BGWM hotkeys with that key come first.
 - **What a remap types is not remapped again**, so keys can be swapped.
 - **Each press or auto-repeat types the whole target**, releases included, so nothing stays pressed if a
   key-up is missed. The price: a game sees taps, not a held key.
@@ -86,6 +88,8 @@ working for everything else.
   tiler tells the edges when the drag starts (`set_resized_edges`).
 - **BGWM moves the window itself, on a thread of its own.** The move of Windows needs the click that the
   program must not get. It sends the same events as a normal drag, so tiles swap and divide as usual.
+- **A drag whose program stopped responding is abandoned one second after the release.** Resizing waits for
+  the program, and Esc and further drags must not wait with it.
 - **A Win key that was silent for 10 seconds does not count as held** for the mouse, or a missed release
   would turn every click into a drag.
 

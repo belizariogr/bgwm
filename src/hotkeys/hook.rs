@@ -111,6 +111,8 @@ struct Keys {
     /// The key that fired last, with the time of its last key-down. Cleared by any other
     /// key, as only the newest key auto-repeats. Its key-up may never reach us.
     repeating: Option<(u16, u32)>,
+    /// That press was remapped, so what is typed instead repeats.
+    repeats_remap: bool,
     /// Modifiers that Windows does not report as pressed although we saw them go down. That
     /// happens when another hook (e.g. of a virtual machine) keeps them for itself.
     unseen: [bool; MODIFIER_KEYS.len()],
@@ -128,15 +130,37 @@ impl Keys {
             .filter(|action| !(self.window_hotkeys_off && action.needs_tiles()))
     }
 
-    /// Instead of a remapped combo. `target` is never remapped again, so two keys can be swapped.
-    fn remap(target: Option<KeyCombo>) -> Decision {
-        let Some(target) = target else {
+    /// What the combo does instead of its own function, if it is remapped. A remapped key without
+    /// modifiers is so with any of them, which are then added: if A types B, Shift+A types Shift+B.
+    /// The result is never remapped again, so two keys can be swapped.
+    fn remapped(&self, (pressed, vk): KeyCombo) -> Option<Decision> {
+        let (target, held) = match self.action((pressed, vk)) {
+            Some(HotkeyAction::Remap(target)) => (target, Modifiers::NONE),
+            Some(_) => return None,
+            None => match self.bindings.get(&(Modifiers::NONE, vk)) {
+                Some(HotkeyAction::Remap(target)) => (target, pressed),
+                _ => return None,
+            },
+        };
+        Some(self.type_instead(*target, held))
+    }
+
+    fn type_instead(&self, target: Option<KeyCombo>, held: Modifiers) -> Decision {
+        let Some((modifiers, vk)) = target else {
             return Decision::Swallow;
         };
-        if target == WIN_ALONE {
+        if (modifiers, vk) == WIN_ALONE {
             return Decision::Return(WindowsAction::StartMenu);
         }
-        Decision::Return(WindowsAction::Type(target))
+        let target = (modifiers.with(held), vk);
+        // Possible only through held modifiers. Typing it may not reach us.
+        match self.action(target) {
+            Some(action) if !matches!(action, HotkeyAction::Remap(_)) => Decision::Fire {
+                action: action.clone(),
+                deliver: false,
+            },
+            _ => Decision::Return(WindowsAction::Type(target)),
+        }
     }
 
     /// `is_down` is the state of a key according to Windows, before this event.
@@ -196,9 +220,9 @@ impl Keys {
         if let Some((key, last)) = self.repeating {
             if key == vk && time.wrapping_sub(last) <= REPEAT_WINDOW_MS {
                 self.repeating = Some((vk, time));
-                if let Some(HotkeyAction::Remap(target)) = self.action((pressed, vk)) {
-                    return match Self::remap(*target) {
-                        Decision::Return(WindowsAction::Type((modifiers, key)))
+                if self.repeats_remap {
+                    return match self.remapped((pressed, vk)) {
+                        Some(Decision::Return(WindowsAction::Type((modifiers, key))))
                             if !modifiers.win || win_key::may_repeat(key) =>
                         {
                             Decision::Return(WindowsAction::Type((modifiers, key)))
@@ -216,13 +240,15 @@ impl Keys {
         self.repeating = None;
         self.fired.remove(&vk);
         self.hidden.remove(&vk);
+        let remapped = self.remapped((pressed, vk));
+        self.repeats_remap = remapped.is_some();
+        if let Some(decision) = remapped {
+            self.repeating = Some((vk, time));
+            self.fired.insert(vk);
+            self.hidden.insert(vk);
+            return decision;
+        }
         match self.action((pressed, vk)).cloned() {
-            Some(HotkeyAction::Remap(target)) => {
-                self.repeating = Some((vk, time));
-                self.fired.insert(vk);
-                self.hidden.insert(vk);
-                Self::remap(target)
-            }
             Some(action) => {
                 self.repeating = Some((vk, time));
                 self.fired.insert(vk);
@@ -267,7 +293,7 @@ impl Keys {
                 return Some(Decision::Swallow);
             }
             return Some(match self.bindings.get(&WIN_ALONE) {
-                Some(HotkeyAction::Remap(target)) => Self::remap(*target),
+                Some(HotkeyAction::Remap(target)) => self.type_instead(*target, Modifiers::NONE),
                 _ => Decision::Return(WindowsAction::StartMenu),
             });
         }
@@ -304,6 +330,7 @@ impl Keys {
         });
         if !already_fired {
             self.repeating = Some((vk, time));
+            self.repeats_remap = false;
         }
         !already_fired
     }
@@ -905,6 +932,40 @@ mod tests {
         }
         assert_eq!(keys.on_key(KEY_1, false, 510, none), Decision::Swallow);
         assert_eq!(keys.on_key(KEY_2, true, 520, none), Decision::Pass);
+    }
+
+    #[test]
+    fn remapped_key_keeps_held_modifiers() {
+        let (one, two) = ((Modifiers::NONE, KEY_1), (Modifiers::NONE, KEY_2));
+        let shift = Modifiers {
+            shift: true,
+            ..Modifiers::NONE
+        };
+        let mut keys = remaps(&[(one, Some(two)), (two, Some(one)), ((WIN, KEY_E), None)]);
+        keys.bindings
+            .insert((WIN, KEY_2), HotkeyAction::SwitchWorkspace(2));
+        let shift_down = |key| key == VK_LSHIFT;
+        assert_eq!(
+            keys.on_key(KEY_1, true, 0, shift_down),
+            types((shift, KEY_2))
+        );
+        keys.on_key(KEY_1, false, 10, shift_down);
+
+        // Our hotkeys come first, also if the remap leads to one.
+        assert_eq!(keys.on_key(KEY_2, true, 20, win), fire(2));
+        // Nothing is typed if Win is released before the key.
+        assert_eq!(keys.on_key(KEY_2, true, 500, none), Decision::Swallow);
+        keys.on_key(KEY_2, false, 510, none);
+        assert_eq!(keys.on_key(KEY_1, true, 520, win), fire(2));
+        keys.on_key(KEY_1, false, 530, win);
+
+        // A remapped combo says nothing about the key itself.
+        assert_eq!(keys.on_key(KEY_E, true, 540, win), Decision::Swallow);
+        keys.on_key(KEY_E, false, 550, win);
+        assert_eq!(keys.on_key(KEY_E, true, 560, none), Decision::Pass);
+
+        let mut keys = remaps(&[(one, None)]);
+        assert_eq!(keys.on_key(KEY_1, true, 0, shift_down), Decision::Swallow);
     }
 
     #[test]

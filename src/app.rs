@@ -25,9 +25,9 @@ use crate::virtual_desktop::switch_popup::SwitchPopupBlocker;
 use crate::virtual_desktop::{self, WORKSPACE_INDEX_BASE};
 use crate::window_tracking::{
     close_window, enumerate_main_windows, existing_main_window_pids,
-    find_main_window_for_executable, full_process_image_path_for_pid, is_dialog, is_main_window,
-    is_process_elevated, is_window_valid, process_has_main_window, process_id_for_hwnd,
-    AppWindowEvent, WindowWatcher,
+    find_main_window_for_executable, full_process_image_path_for_pid, is_main_window,
+    is_process_elevated, is_window_valid, may_be_closed, process_has_main_window,
+    process_id_for_hwnd, AppWindowEvent, WindowWatcher,
 };
 
 const ROUTE_RETRY_DELAYS: [Duration; 5] = [
@@ -268,7 +268,7 @@ impl BgwmApp {
             .collect();
         let number_pad: HotkeyBindings = bindings
             .iter()
-            .filter_map(|(hotkey, action)| Some((hotkey.on_number_pad()?, action.clone())))
+            .filter_map(|(hotkey, action)| Some((hotkey.on_number_pad()?, action.on_number_pad())))
             .collect();
         bindings.extend(number_pad);
         bindings
@@ -578,12 +578,10 @@ impl BgwmApp {
             return;
         };
         if command == WindowCommand::Close {
-            let window = HWND(hwnd as *mut _);
-            // Not the desktop or the taskbar: closing those asks to shut down the computer.
-            if is_main_window(window) || is_dialog(window) {
-                if let Err(e) = close_window(hwnd) {
-                    warn!("failed to close the window: {e}");
-                }
+            if !may_be_closed(HWND(hwnd as *mut _)) {
+                debug!("the focused window is not closed: it belongs to Windows or is a pop-up");
+            } else if let Err(e) = close_window(hwnd) {
+                warn!("failed to close the window: {e}");
             }
             return;
         }

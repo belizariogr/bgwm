@@ -13,8 +13,8 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId,
-    IsWindowVisible, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, WS_EX_TOOLWINDOW, WS_POPUP,
+    EnumWindows, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindowVisible,
+    GWL_EXSTYLE, GWL_STYLE, GW_OWNER, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use crate::config::matches_executable;
@@ -217,13 +217,14 @@ pub fn full_process_image_path_for_pid(pid: u32) -> Option<String> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buffer = [0u16; 1024];
         let mut size = buffer.len() as u32;
-        QueryFullProcessImageNameW(
+        let result = QueryFullProcessImageNameW(
             process,
             PROCESS_NAME_FORMAT(0),
             windows::core::PWSTR(buffer.as_mut_ptr()),
             &mut size,
-        )
-        .ok()?;
+        );
+        let _ = CloseHandle(process);
+        result.ok()?;
 
         let path = String::from_utf16_lossy(&buffer[..size as usize]);
         Some(path)
@@ -240,6 +241,39 @@ pub fn find_main_window_for_executable(executable: &str) -> Option<isize> {
         let _ = EnumWindows(Some(find_executable_main_window), lparam);
     }
     ctx.hwnd
+}
+
+/// Main windows, dialogs, and those without a title bar, such as games. Not the desktop or the taskbar:
+/// closing those asks to shut down the computer.
+pub fn may_be_closed(hwnd: HWND) -> bool {
+    /// The Start menu, search and the other panels of Windows; Task View.
+    const PANELS: [&str; 2] = ["Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"];
+
+    if is_main_window(hwnd) || is_dialog(hwnd) {
+        return true;
+    }
+    let class = window_class(hwnd);
+    // SAFETY: a window that is gone is not visible and has styles 0.
+    let is_normal = unsafe {
+        IsWindowVisible(hwnd).as_bool()
+            && GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0
+    };
+    is_normal
+        && !is_shell_class(&class)
+        && !PANELS.contains(&class.as_str())
+        && window_rect(hwnd)
+            .is_some_and(|(w, h)| w >= MAIN_WINDOW_MIN_WIDTH && h >= MAIN_WINDOW_MIN_HEIGHT)
+}
+
+/// The desktop and the taskbars.
+fn is_shell_class(class: &str) -> bool {
+    [
+        "Shell_TrayWnd",
+        "Shell_SecondaryTrayWnd",
+        "Progman",
+        "WorkerW",
+    ]
+    .contains(&class)
 }
 
 /// A window with a title that belongs to another one.
@@ -340,16 +374,7 @@ fn has_main_window_style(hwnd: HWND, require_visible: bool) -> bool {
             return false;
         }
 
-        let mut class_name = [0u16; 256];
-        let len = GetClassNameW(hwnd, &mut class_name);
-        if len > 0 {
-            let class = String::from_utf16_lossy(&class_name[..len as usize]);
-            if class == "Shell_TrayWnd" || class == "Progman" || class == "WorkerW" {
-                return false;
-            }
-        }
-
-        true
+        !is_shell_class(&window_class(hwnd))
     }
 }
 

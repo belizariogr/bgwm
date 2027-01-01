@@ -24,6 +24,16 @@ impl Modifiers {
         win: false,
     };
 
+    /// Those of both.
+    pub(super) fn with(self, other: Self) -> Self {
+        Self {
+            ctrl: self.ctrl || other.ctrl,
+            alt: self.alt || other.alt,
+            shift: self.shift || other.shift,
+            win: self.win || other.win,
+        }
+    }
+
     pub fn from_parts(ctrl: bool, alt: bool, shift: bool, win: bool) -> Self {
         Self {
             ctrl,
@@ -176,19 +186,22 @@ impl Hotkey {
 
     /// The same hotkey with the other `+` or `-` of the keyboard, in the number pad.
     pub fn on_number_pad(&self) -> Option<Self> {
-        let key = match self.key {
-            VK_OEM_PLUS => VK_ADD,
-            VK_OEM_MINUS => VK_SUBTRACT,
-            _ => return None,
-        };
         Some(Self {
-            key,
+            key: number_pad_key(self.key)?,
             ..self.clone()
         })
     }
 
     pub fn normalize(input: &str) -> Result<String, HotkeyParseError> {
         Ok(Self::parse(input)?.display)
+    }
+}
+
+pub(super) fn number_pad_key(key: VIRTUAL_KEY) -> Option<VIRTUAL_KEY> {
+    match key {
+        VK_OEM_PLUS => Some(VK_ADD),
+        VK_OEM_MINUS => Some(VK_SUBTRACT),
+        _ => None,
     }
 }
 

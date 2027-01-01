@@ -223,8 +223,11 @@ impl EngineThread {
                             Command::Apply(bindings) => newest = Some(bindings),
                             Command::WindowHotkeys(on) => {
                                 self.hook.set_window_hotkeys(on);
-                                self.registry.set_window_hotkeys(&mut Win32, on);
-                                self.hook.set_registered(self.registry.registered_combos());
+                                if self.registry.set_window_hotkeys(&mut Win32, on) {
+                                    self.report();
+                                } else {
+                                    self.hook.set_registered(self.registry.registered_combos());
+                                }
                             }
                             Command::DragWithWin(on) => {
                                 self.hook.set_win_drags_windows(on);
