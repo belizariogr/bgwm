@@ -18,6 +18,7 @@ use crate::tray::{
     is_add_workspace_menu, is_exit_menu, is_remove_workspace_menu, is_settings_menu,
     menu_workspace_from_id, TrayController,
 };
+use crate::virtual_desktop::switch_popup::SwitchPopupBlocker;
 use crate::virtual_desktop::{self, WORKSPACE_INDEX_BASE};
 use crate::window_tracking::{
     enumerate_main_windows, existing_main_window_pids, find_main_window_for_executable,
@@ -96,6 +97,7 @@ pub struct BgwmApp {
     /// Set when the last icon update failed because the shell was not ready.
     tray_retry_at: Option<Instant>,
     last_switch: Option<HotkeySwitch>,
+    popup_blocker: Option<SwitchPopupBlocker>,
 }
 
 impl BgwmApp {
@@ -122,6 +124,7 @@ impl BgwmApp {
             last_light_theme: None,
             tray_retry_at: None,
             last_switch: None,
+            popup_blocker: None,
         }
     }
 
@@ -175,6 +178,7 @@ impl BgwmApp {
         self.organize_existing_windows_at_startup();
         self.window_watcher = Some(WindowWatcher::start());
         self.last_config_mtime = settings::config_mtime();
+        self.apply_popup_setting();
         virtual_desktop::init_focus_exclusions();
         self.sync_startup_registration();
 
@@ -640,6 +644,7 @@ impl BgwmApp {
     }
 
     fn shutdown(&mut self) {
+        self.popup_blocker = None;
         if let Some(job) = self.child_job.as_ref() {
             job.terminate_all();
         }
@@ -664,6 +669,7 @@ impl BgwmApp {
                 }
                 self.reload_hotkeys();
                 self.refresh_tray_icon();
+                self.apply_popup_setting();
                 if let Err(e) = crate::startup::apply(&startup) {
                     warn!("startup registration sync failed: {e}");
                 }
@@ -672,6 +678,42 @@ impl BgwmApp {
                 info!("config reloaded after settings save");
             }
             Err(e) => warn!("config reload failed: {e}"),
+        }
+    }
+
+    fn apply_popup_setting(&mut self) {
+        let wanted = self
+            .config
+            .lock()
+            .expect("config poisoned")
+            .hide_switch_popup;
+        if wanted == self.popup_blocker.is_some() {
+            return;
+        }
+        self.popup_blocker = None;
+        if wanted {
+            match SwitchPopupBlocker::start() {
+                Ok(blocker) => self.popup_blocker = Some(blocker),
+                Err(e) => warn!("the workspace pop-up will appear: {e}"),
+            }
+        }
+    }
+
+    /// A Windows update may be incompatible. Explorer must not keep crashing because of it.
+    fn poll_popup_blocker(&mut self) {
+        if !self
+            .popup_blocker
+            .as_ref()
+            .is_some_and(SwitchPopupBlocker::explorer_crashed)
+        {
+            return;
+        }
+        warn!("Explorer crashed while BGWM was hiding the workspace pop-up; option turned off");
+        self.popup_blocker = None;
+        let mut config = self.config.lock().expect("config poisoned");
+        config.hide_switch_popup = false;
+        if let Err(e) = config::save(&config) {
+            warn!("failed to save config: {e}");
         }
     }
 
@@ -717,6 +759,7 @@ impl BgwmApp {
 
         self.poll_pending_app_routes();
         self.poll_theme_change();
+        self.poll_popup_blocker();
         if self.tray_retry_at.is_some_and(|due| due <= Instant::now()) {
             self.refresh_workspace_state();
             self.schedule_tray_menu_rebuild();

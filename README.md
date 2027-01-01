@@ -11,6 +11,7 @@ A fast, Windows-only desktop utility written in **Rust** for virtual desktop (wo
 - **Settings: hotkeys** — Detects how many desktops exist and lets you assign switch/move hotkeys per workspace.
 - **Settings: app rules** — Map executables to workspaces (e.g. `chrome.exe` → Workspace 1). When the app’s main window opens, it is moved there and that desktop is activated.
 - **Move window hotkeys** — Send the focused window to a workspace and switch to it (default: `Win+Shift+1..9`).
+- **No workspace pop-up** (optional) — Hides the Windows 11 pop-up with the workspace name on each switch.
 - **Automatic updates** — On launch BGWM checks GitHub releases; if a newer version exists it offers to download and run the installer. Declining a version stops prompts until the next release, and prompts are throttled to at most once every two days.
 
 ## Requirements
@@ -101,6 +102,12 @@ Without that option, a hotkey in those windows works only if BGWM could also reg
 ### Programs that block synthetic keys
 
 BGWM hands other Win combos, such as `Win+E`, back to Windows with synthetic keys. Some programs (e.g. game anti-cheat) block those for the whole computer. BGWM notices it and does the most common ones directly: `Win` alone, `Win+E`, `R`, `D`, `I`, `S`, `Q`, `A`, `N`, `K`, `L`, `Tab`, `Up`, `Down`, `Win+Shift+S` and `Win+Ctrl+Left/Right`. Others, such as `Win+V`, do not work until that program is closed.
+
+### Hiding the pop-up with the workspace name
+
+On every switch Windows 11 shows "Desktop 2" at the bottom of the screen and has no setting to turn it off. **Settings > General > Hide the Windows pop-up with the workspace name** stops it, also for switches not made by BGWM. Volume, brightness and the names in Task View stay as they are. Narrator also no longer reads the new workspace name.
+
+The option is off by default because it loads a small library, `bgwm_explorer_hook.dll`, into Explorer. Explorer lets go of it when you turn the option off or close BGWM. If a Windows update makes it incompatible, the pop-up comes back; if Explorer ever crashes with it, BGWM turns the option off. Keep the file next to `bgwm.exe` if you copy the program by hand.
 
 ### Log
 

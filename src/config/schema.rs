@@ -75,6 +75,9 @@ pub struct Config {
     /// When enabled, BGWM checks GitHub for newer releases on launch.
     #[serde(default = "default_auto_update")]
     pub auto_update: bool,
+    /// Loads a small library into Explorer that stops the pop-up with the workspace name.
+    #[serde(default)]
+    pub hide_switch_popup: bool,
 }
 
 fn default_auto_update() -> bool {
@@ -98,6 +101,7 @@ impl Default for Config {
             settings_window: SettingsWindow::default(),
             startup: StartupSettings::default(),
             auto_update: default_auto_update(),
+            hide_switch_popup: false,
         }
     }
 }

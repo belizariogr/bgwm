@@ -65,6 +65,12 @@ BGWM enhances Windows virtual desktops (workspaces) with configurable global hot
 - Example: `Win+Shift+6` → move focused window to Workspace 6 and switch to Workspace 6.
 - Use Windows virtual-desktop APIs (e.g. `IVirtualDesktopManager`, `IVirtualDesktop`, or documented/undocumented interfaces as needed) for move + switch.
 
+### Workspace name pop-up
+
+- Windows 11 shows the workspace name on every switch: `CAudioFlyoutController::VirtualDesktopSwitched` in `twinui.dll` (Explorer), with no setting. It shares its window with volume and brightness, so hiding that window breaks or delays those.
+- Opt-in (`hide_switch_popup`): `src/virtual_desktop/switch_popup.rs` loads `explorer_hook/` into Explorer with `SetWindowsHookExW`. It makes `IVirtualDesktopAccessibility::GetCurrentDesktopName` fail for `twinui.dll` only. It must be an error: a null or empty name crashes Explorer.
+- After any change there, check Event Viewer for Explorer crashes: Explorer restarts by itself and a crash is easy to miss.
+
 ### 7. Performance and Windows integration
 
 - Prefer **Windows APIs and hooks** over timers/polling:
@@ -160,6 +166,7 @@ bgwm/
 │   ├── window_tracking/     # Focus, WinEvent, executable resolution
 │   ├── tray/                # Icon, menu, workspace badge
 │   └── settings/            # UI (e.g. egui, slint, or native Win32)
+├── explorer_hook/           # Library loaded into Explorer to stop the workspace name pop-up
 ├── assets/                  # Tray icon templates if not drawn in code
 ├── tests/                   # Integration tests
 └── AGENTS.md                # This file

@@ -11,8 +11,9 @@
 #define MyAppExeName "bgwm.exe"
 #define MyAppDescription "Better Windows Workspaces Manager"
 #define ReleaseBinary AddBackslash(SourcePath) + "..\target\release\" + MyAppExeName
+#define ExplorerHook AddBackslash(SourcePath) + "..\target\release\bgwm_explorer_hook.dll"
 
-#if FileExists(ReleaseBinary)
+#if FileExists(ReleaseBinary) && FileExists(ExplorerHook)
 #else
   #error "Release binary not found. Run: cargo build --release (or installer\build-installer.ps1)"
 #endif
@@ -57,6 +58,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; Explorer lets go of it as soon as BGWM is closed.
+Source: "..\target\release\bgwm_explorer_hook.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\tray\ref\*"; DestDir: "{app}\assets\tray\ref"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 

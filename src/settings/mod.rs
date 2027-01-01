@@ -283,6 +283,26 @@ impl SettingsApp {
             );
         });
 
+        section_card(ui, "Workspace switch", "", |ui| {
+            let available = virtual_desktop::switch_popup::is_available();
+            ui.add_enabled(
+                available,
+                egui::Checkbox::new(
+                    &mut self.config.hide_switch_popup,
+                    "Hide the Windows pop-up with the workspace name",
+                ),
+            );
+            ui.label(
+                RichText::new(if available {
+                    "Windows has no setting for this, so BGWM loads a small library into Explorer. If Explorer crashes, the option is turned off."
+                } else {
+                    "Not available: bgwm_explorer_hook.dll is missing from the BGWM folder."
+                })
+                .small()
+                .color(TEXT_MUTED),
+            );
+        });
+
         section_card(ui, "Updates", "", |ui| {
             let mut auto_update = self.config.auto_update;
             if ui

@@ -38,6 +38,14 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Editing hotkeys and clicking **Save & Apply** persists to `%LOCALAPPDATA%\bgwm\config.json`.
 - [ ] New hotkeys work without restarting the app.
 
+## Workspace pop-up (Windows 11, **Hide the Windows pop-up with the workspace name**)
+
+- [ ] On: switching with BGWM, Ctrl+Win+Left/Right and Task View never shows the workspace name; volume and brightness pop-ups still appear.
+- [ ] Off, or BGWM closed: the pop-up is back and `bgwm_explorer_hook.dll` can be deleted.
+- [ ] Many quick switches, and closing BGWM while switching: Explorer keeps the same process id and Event Viewer has no Explorer crash.
+- [ ] Still works after signing in again and after Explorer restarts.
+- [ ] Explorer ended with exit code `0xC0000005`: the option turns itself off.
+
 ## App rules
 
 - [ ] Add a rule (e.g. `notepad.exe` → workspace 2).

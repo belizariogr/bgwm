@@ -4,6 +4,7 @@ use windows::Win32::Foundation::HWND;
 use winvd::{DesktopEvent, DesktopEventThread};
 
 mod focus;
+pub mod switch_popup;
 
 pub const WORKSPACE_INDEX_BASE: u32 = 1;
 pub const MAX_WORKSPACES: u32 = 15;

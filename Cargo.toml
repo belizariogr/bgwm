@@ -1,6 +1,6 @@
 [package]
 name = "bgwm"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "Better Windows Workspaces Manager"
 license = "MIT"
@@ -58,3 +58,7 @@ tempfile = "3"
 [profile.release]
 lto = true
 codegen-units = 1
+
+[workspace]
+members = ["explorer_hook"]
+default-members = [".", "explorer_hook"]

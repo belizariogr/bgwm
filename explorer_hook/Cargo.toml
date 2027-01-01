@@ -1,0 +1,21 @@
+[package]
+name = "bgwm-explorer-hook"
+version = "1.0.1"
+edition = "2021"
+description = "Loaded into Explorer by BGWM to stop the pop-up with the workspace name"
+license = "MIT"
+
+[lib]
+name = "bgwm_explorer_hook"
+crate-type = ["cdylib"]
+
+[dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_UI_WindowsAndMessaging",
+] }
