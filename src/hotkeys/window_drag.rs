@@ -249,12 +249,13 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-/// Returns true if the press starts a drag.
+/// Returns true if the press is ours, which hides it from the program.
 fn on_press(action: Action, cursor: POINT, time: u32) -> bool {
     if is_any_dragged() {
         // The other button, or the release was missed.
         release_current();
-        return false;
+        // While Win is held the program does not get this click either.
+        return KeyboardHook::is_win_held(time);
     }
     if !KeyboardHook::is_win_held(time) {
         return false;

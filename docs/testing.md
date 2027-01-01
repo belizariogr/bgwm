@@ -125,6 +125,32 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Rule with a launch hotkey and no workspace (e.g. Alacritty): the hotkey opens the app focused, ready to type.
 - [ ] With that app open on another workspace, or minimized: the hotkey goes to its workspace and focuses it, also when another window was used last there.
 
+## Edge cases
+
+Found with live tests on Windows 11, one monitor. Repeat them after changes to hooks, focus or drags.
+
+Must keep working:
+
+- [ ] A program that does not respond: `Win+drag` on it does nothing, `Win+arrow` leaves it at once, and Esc, hotkeys and other drags still work. Windows skips our hooks while BGWM waits for a busy window, so a missed release once left a drag going.
+- [ ] A program that stops responding in the middle of a resize: one second after the release, Esc and other drags work again.
+- [ ] The other mouse button during a drag with Win ends it, and no context menu opens.
+- [ ] Win released before the mouse button: the drag goes on until the button is released.
+- [ ] `Win+W` held down, in a window that refuses to close: it is asked only once.
+- [ ] A remap that leads to a BGWM hotkey runs it: with `A` and `B` swapped and `Win+B` opening a program, `Win+A` opens it too.
+- [ ] Two swapped keys typed quickly keep their order. A hotkey whose key is also remapped types nothing if Win is released first.
+- [ ] An invalid `config.json` is refused as a whole, and the bindings in use stay.
+- [ ] 50 quick workspace switches: same number of handles, and Explorer does not restart.
+
+Known limits, not bugs:
+
+- A window that does not respond cannot be selected with `Win+arrow`.
+- A window with a title bar that covers the whole monitor without being maximized counts as full screen and is not tiled.
+- Windows of a fixed size are not tiled.
+- A remapped key that is held sends repeated presses, so games do not see it as held.
+- In floating workspaces `Win+arrow` goes to Windows, which does nothing if **Snap windows** is off in its settings.
+- Input simulated by a normal program does not reach elevated windows, so these must be tested by hand.
+- An error in Settings moves the content down, so a second quick click may hit another row.
+
 ## Logging
 
 Set `RUST_LOG=bgwm=debug` to see routing and desktop API activity in the console when running from a terminal.

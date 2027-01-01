@@ -88,6 +88,8 @@ working for everything else.
   tiler tells the edges when the drag starts (`set_resized_edges`).
 - **BGWM moves the window itself, on a thread of its own.** The move of Windows needs the click that the
   program must not get. It sends the same events as a normal drag, so tiles swap and divide as usual.
+- **Never wait for a window that may be busy** (`is_responding`). While a BGWM thread shares its input with such
+  a window, Windows skips the hooks, and releases are missed.
 - **A drag whose program stopped responding is abandoned one second after the release.** Resizing waits for
   the program, and Esc and further drags must not wait with it.
 - **A Win key that was silent for 10 seconds does not count as held** for the mouse, or a missed release
