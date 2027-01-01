@@ -293,13 +293,12 @@ impl Layout {
         }
     }
 
-    /// Makes a window wider and taller, or narrower and shorter, wherever it has a neighbor.
+    /// Moves the edge between a window and its neighbor: the width changes if they are side by side,
+    /// and the height if they are stacked.
     pub fn grow(&mut self, hwnd: isize, larger: bool, screen: &Screen) {
         let step = if larger { SHARE_STEP } else { -SHARE_STEP };
         if let Some(root) = self.0.as_mut().filter(|root| root.contains(hwnd)) {
-            for direction in [Direction::SideBySide, Direction::Stacked] {
-                root.grow(hwnd, step, direction, FIRST_DIRECTION, screen);
-            }
+            root.grow(hwnd, step, screen);
         }
     }
 
@@ -536,31 +535,22 @@ impl Node {
         }
     }
 
-    /// Changes the closest visible split in that direction. Returns false if there is none.
-    fn grow(
-        &mut self,
-        hwnd: isize,
-        step: f64,
-        direction: Direction,
-        expected: Direction,
-        screen: &Screen,
-    ) -> bool {
+    /// Changes the closest visible split. Returns false if there is none.
+    fn grow(&mut self, hwnd: isize, step: f64, screen: &Screen) -> bool {
         let Self::Split(split) = self else {
             return false;
         };
         let is_visible = split.is_visible(screen);
-        let own = split.direction(expected);
-        let inside = if is_visible { own.other() } else { expected };
         let is_first = split.part_with(hwnd).1;
         let part = if is_first {
             &mut split.first
         } else {
             &mut split.second
         };
-        if part.grow(hwnd, step, direction, inside, screen) {
+        if part.grow(hwnd, step, screen) {
             return true;
         }
-        if !is_visible || own != direction {
+        if !is_visible {
             return false;
         }
         let step = if is_first { step } else { -step };
@@ -838,7 +828,7 @@ mod tests {
     }
 
     #[test]
-    fn growing_and_shrinking_both_directions() {
+    fn growing_and_shrinking_towards_the_neighbor() {
         let size = |layout: &Layout, hwnd: isize| {
             let places = layout.places(&plain());
             let place = places.iter().find(|(other, _)| *other == hwnd).unwrap().1;
@@ -848,11 +838,11 @@ mod tests {
         let (width, height) = size(&three, 3);
         three.grow(3, true, &plain());
         let larger = size(&three, 3);
-        assert!(larger.0 > width && larger.1 > height);
+        assert!(larger.0 == width && larger.1 > height);
         three.grow(3, false, &plain());
         assert_eq!(size(&three, 3), (width, height));
 
-        // The first one only has a neighbor beside it.
+        // The neighbor of the first one is beside it.
         let before = size(&three, 1);
         three.grow(1, true, &plain());
         assert!(size(&three, 1).0 > before.0 && size(&three, 1).1 == before.1);

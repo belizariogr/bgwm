@@ -109,8 +109,9 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - **Hotkeys move a tile by swapping it with the nearest one on that side** (user), also of another
   monitor. Of several equally near, the one that shares most of the edge, then the first.
 - **A hotkey flips the split closest to the window** (user). One whose other part is hidden is skipped.
-- **One hotkey grows a tile and one shrinks it** (user), 5% of the split at each press, in width and in
-  height at once. The closest split of each direction changes. One direction alone is for the mouse.
+- **One hotkey grows a tile and one shrinks it** (user), 5% at each press, only in the
+  direction of the split closest to it: the width if side by side, the height if stacked. Rejected by
+  the user: both at once.
 - **Windows raised by BGWM carry a mark** (a window property), so that those always on top by their own
   choice are left alone. It is undone when the window is tiled, in floating workspaces and when BGWM
   exits. After a crash the next BGWM finds the marks.
