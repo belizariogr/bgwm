@@ -52,7 +52,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 
 ## Active window (Settings > General)
 
-- [ ] Turn on the border and choose color and width: it follows the focus, movements and resizes, and the corners are smooth. Changes apply after saving.
+- [ ] Turn on the border and choose color and width: it follows the focus, movements and resizes, and the corners are smooth. With 1 pixel it touches the window, also a floating one, and more grow outwards. Changes apply after saving.
 - [ ] Maximized: the border is inside the screen and does not cover the taskbar. Full screen, minimized, Start menu open: no border.
 - [ ] A floating window in front of the active tile also covers the border of the tile. An active floating window has the border too, also when activated with the mouse.
 - [ ] Turn on activation by mouse: entering a window activates it, passing over it quickly does not. After `Win+arrow` the focus stays until the mouse enters another window.

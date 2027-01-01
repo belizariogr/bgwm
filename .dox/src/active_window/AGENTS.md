@@ -29,6 +29,9 @@ Draws a border around the active window and, if the user wants, activates the wi
   floating windows, and then the border goes right behind the window. Simulated input hides this in tests.
   Windows reports no changes of the stacking order, so it is checked for 400 ms after
   the last event.
+- **The first pixel covers the line that Windows draws along the edge of each window, and the others go
+  outside** (user). Next to that line the border looked detached. In Windows 11 the line also gets our
+  color while the window is active, as it stays visible when the border is behind.
 - **Width in real pixels**, as the spacing of tiles.
 - **Own thread**, or the border falls behind a moving window while the main thread is busy.
 - **The mouse activates a window only by entering it.** With `SPI_SETACTIVEWINDOWTRACKING` of Windows any

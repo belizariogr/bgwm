@@ -6,7 +6,8 @@ use tracing::debug;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HANDLE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_WINDOW_CORNER_PREFERENCE,
+    DWMWCP_DONOTROUND,
 };
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, AC_SRC_ALPHA,
@@ -28,6 +29,9 @@ use crate::window_tracking::{is_dialog, is_full_screen, is_main_window};
 const CLASS: PCWSTR = w!("BGWM.ActiveBorder");
 /// Of the windows of Windows 11, at 96 DPI.
 const CORNER_RADIUS: f32 = 8.0;
+/// Windows draws a line along the edge of each window. The border starts on it, or it would look like a
+/// gap between the two.
+const SYSTEM_LINE: i32 = 1;
 
 /// What was drawn. Moving needs no new drawing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,6 +49,8 @@ pub struct Border {
     thickness: i32,
     /// Windows 10 has square windows.
     has_round_corners: bool,
+    /// The window whose line has our color.
+    colored: Option<HWND>,
     shown: Option<(Rect, Shape)>,
 }
 
@@ -93,6 +99,7 @@ impl Border {
                 color,
                 thickness,
                 has_round_corners,
+                colored: None,
                 shown: None,
             })
         }
@@ -115,10 +122,11 @@ impl Border {
         let area = work_area(monitor(hwnd)).unwrap_or(bounds);
         // Windows may say that a maximized window goes on under the taskbar.
         let edges = if is_maximized { area } else { bounds };
-        let frame = around(edges, area, self.thickness);
+        let frame = around(edges, area, self.thickness - SYSTEM_LINE);
         let radius = if self.has_round_corners && !is_maximized {
             // SAFETY: returns 0 if the window is gone.
             CORNER_RADIUS * unsafe { GetDpiForWindow(active) }.max(96) as f32 / 96.0
+                - SYSTEM_LINE as f32
         } else {
             0.0
         };
@@ -141,12 +149,30 @@ impl Border {
             self.shown = Some((frame, shape));
         }
         self.stay_with(active);
+        self.color_line_of(Some(active));
     }
 
     fn hide(&mut self) {
+        self.color_line_of(None);
         if self.shown.take().is_some() {
             // SAFETY: created by this thread.
             let _ = unsafe { ShowWindow(self.window, SW_HIDE) };
+        }
+    }
+
+    /// The line of Windows is in front of the border when that is behind the window. Before Windows 11
+    /// its color cannot be changed.
+    fn color_line_of(&mut self, active: Option<HWND>) {
+        if self.colored == active || !self.has_round_corners {
+            return;
+        }
+        if let Some(previous) = self.colored.take() {
+            set_line_color(previous, COLORREF(DWMWA_COLOR_DEFAULT));
+        }
+        if let Some(active) = active {
+            let [red, green, blue] = self.color;
+            set_line_color(active, COLORREF(u32::from_be_bytes([0, blue, green, red])));
+            self.colored = Some(active);
         }
     }
 
@@ -270,9 +296,22 @@ impl Border {
 
 impl Drop for Border {
     fn drop(&mut self) {
+        self.color_line_of(None);
         // SAFETY: created by this thread.
         let _ = unsafe { DestroyWindow(self.window) };
     }
+}
+
+fn set_line_color(window: HWND, color: COLORREF) {
+    // SAFETY: the size passed is that of `color`. Fails if the window is gone.
+    let _ = unsafe {
+        DwmSetWindowAttribute(
+            window,
+            DWMWA_BORDER_COLOR,
+            std::ptr::from_ref(&color).cast(),
+            std::mem::size_of_val(&color) as u32,
+        )
+    };
 }
 
 fn is_always_on_top(window: HWND) -> bool {
