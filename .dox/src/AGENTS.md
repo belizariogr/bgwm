@@ -40,6 +40,8 @@ settings window, which is the same executable started with `--settings`.
   appears, Windows may not know the window yet.
 - **A switch is repeated within 400 ms if Windows undoes it** (`keep_last_switch`): with two quick
   switches, Windows may still be activating a window of the first workspace.
+- **The first window of a program opened by hotkey is focused if it appears within 10 s**, as Windows
+  does not always do it for a background process. Any newer hotkey cancels it.
 - **Programs are started through Explorer when BGWM is elevated**, so they do not inherit
   administrator rights.
 - **Log written by its own thread**, at most two files of 5 MB. It never delays the keyboard hook.

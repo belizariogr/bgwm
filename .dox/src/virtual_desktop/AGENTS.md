@@ -23,6 +23,9 @@ Everything BGWM asks of Windows virtual desktops, behind 1-based numbers.
 - **The focus is restored 50 ms after a switch, and only if Windows did not do it.** The window
   chosen is the first in the stacking order, which is the last used. An always-on-top window comes
   before it, so the active window is checked first.
+- **A switch made to reach a window activates that window, not the last used one.** A window of another
+  workspace is hidden and cannot be activated before the switch, and may stay hidden for a moment
+  after it, so activation is tried up to 6 times.
 - **Cloaked windows do not count as visible.** Suspended Store apps keep a window that reports
   itself as visible.
 - **The pop-up blocker is opt-in and turns itself off if Explorer crashes**, as it runs inside
