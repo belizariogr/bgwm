@@ -1,0 +1,37 @@
+# src/settings/ — Settings window
+
+## Purpose
+
+The `egui` window, in its own process, where the user configures BGWM.
+
+## Ownership
+
+- `mod.rs`: the window, its tabs, theme and process handling.
+- `executable_picker.rs`: choosing a program from open windows or a file.
+- Does not own: what is valid (`src/config/`), applying it (`src/app.rs`).
+
+## Local Contracts
+
+- Changes take effect with **Save & Apply**, which writes `config.json`. Adding and removing
+  workspaces is immediate.
+- UI text is in English. Workspaces are shown 1-based.
+- Colors come from the constants at the top of `mod.rs`.
+- Only one settings window: opening it again focuses the existing one.
+
+## Decisions
+
+- **Warnings in the header are short, and errors wrap.** A long warning once hid the tabs.
+- **Own taskbar identity**, so that Windows does not show a stale icon after an update.
+- **Windows asks for administrator permission once per choice**, not at every save.
+
+## Work Guidance
+
+- Build sections with `section_card` and rows with the grid helpers, so that tabs look alike.
+
+## Verification
+
+- `docs/testing.md`, Settings. `run.bat settings` opens the window alone.
+
+## Child DOX Index
+
+_(none)_

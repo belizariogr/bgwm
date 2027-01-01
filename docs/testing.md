@@ -36,7 +36,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 ## Settings
 
 - [ ] Desktop count matches Windows virtual desktop count after **Refresh desktop count**.
-- [ ] Editing hotkeys and clicking **Save & Apply** persists to `%LOCALAPPDATA%\bgwm\config.json`.
+- [ ] Editing hotkeys and clicking **Save & Apply** persists to `%USERPROFILE%\.config\bgwm\config.json`.
 - [ ] New hotkeys work without restarting the app.
 - [ ] The Settings window shows the BGWM icon in the taskbar, also after an update.
 

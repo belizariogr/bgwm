@@ -1,0 +1,53 @@
+# src/hotkeys/ — Global hotkeys
+
+## Purpose
+
+BGWM hotkeys always win, without closing or restarting another program, and the Win key keeps
+working for everything else.
+
+## Ownership
+
+- `hook.rs`: low-level keyboard hook; the pure logic is in `Keys`.
+- `engine.rs`: the hotkey thread, which joins the hook and `RegisterHotKey`.
+- `registry.rs`: which combos to register, and `HotkeyAction`. Pure, tested with a fake Windows.
+- `win_key.rs`: gives Windows back what belongs to it.
+- `explorer_keys.rs`: Explorer's `DisabledHotkeys` setting.
+- `foreground.rs`: focus changes, for the hook and the log.
+- `parser.rs`: text to hotkey and back, and the help shown in Settings.
+- Does not own: what an action does (`src/app.rs`), elevation (`src/startup/`).
+
+## Local Contracts
+
+- The behavior promised to the user is in the root `AGENTS.md`, section 1.
+- The hook only decides and posts. Anything slow runs after it returned (`run_windows_actions`).
+- An action runs once per press, although both mechanisms may see the same key.
+- While a hotkey uses Win, Windows never sees the physical Win key.
+
+## Decisions
+
+- **Hook and `RegisterHotKey` together.** The hook runs before Windows looks up the owner of a
+  combo, so it beats programs that registered first. It sees nothing while an elevated window is
+  focused, which registration covers.
+- **The hook is reinstalled every second.** Windows calls the newest hook first and silently drops
+  one that answers late, and it notifies about neither.
+- **The Win key is kept instead of letting it through and hiding the Start menu**, which flashed on
+  screen and could leave Win stuck.
+- **Combos that are not ours are sent complete, Win release included.** Win can never stay pressed.
+- **The arrival of synthetic keys is checked**, with a private hotkey sent first. Anti-cheat
+  software drops them silently. The common combos then have direct replacements.
+- **Explorer's keys are freed through `DisabledHotkeys`**, effective at the next sign-in, because
+  restarting Explorer is not acceptable. It works per key, not per combo. Keys added by BGWM are
+  remembered in `HKCU\Software\BGWM`, so the user's own entries are never removed.
+- **The hotkey thread has time-critical priority**: under load, a late hook lets Windows act.
+
+## Work Guidance
+
+- Test Win alone and Win combos by hand after any change here (`docs/testing.md`, Hotkeys).
+
+## Verification
+
+- `cargo test hotkeys`
+
+## Child DOX Index
+
+_(none)_

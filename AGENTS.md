@@ -152,6 +152,18 @@ Update checkboxes as work completes. Do not mark done without implemented, revie
 - [x] Performance pass on hook callbacks
 - [ ] Full manual test pass on Windows 10 and 11
 
+#### Phase 8 — Tiling
+
+Each step is committed and tested by the user before the next one starts.
+
+- [ ] Step 1: each workspace is floating or tiled; tiled windows are arranged in the Fibonacci layout
+- [ ] Step 2: outer spacing (around the block) and inner spacing (between windows)
+- [ ] Step 3: list of window hotkeys with defaults; first one switches a window between floating and tiled
+- [ ] Step 4: floating windows always in front of tiled ones, even without the focus
+- [ ] Step 5: hotkeys to move a window to another place in the layout
+- [ ] Step 6: dragging a window onto another swaps them
+- [ ] Step 7: hotkeys to grow and shrink windows
+
 ---
 
 ## Suggested Architecture
@@ -169,6 +181,7 @@ bgwm/
 ├── explorer_hook/           # Library loaded into Explorer to stop the workspace name pop-up
 ├── assets/                  # Tray icon templates if not drawn in code
 ├── tests/                   # Integration tests
+├── .dox/                    # Contracts and decisions of each folder
 └── AGENTS.md                # This file
 ```
 
@@ -269,3 +282,86 @@ Document index base (0 vs 1) in UI labels consistently.
 - **Super / Win key:** Left or right Windows logo key.
 - **Main window:** Primary top-level HWND for an app (exclude tooltips, splash-only windows where detectable).
 
+
+---
+
+# DOX framework
+
+Decisions and contracts are recorded in a hierarchy of `AGENTS.md` files. Follow it in every edit.
+
+## .dox storage
+
+Child docs live under `.dox/`, mirroring the folder they govern. Only this root file stays outside.
+
+| Scope | Doc path |
+|---|---|
+| Repository root | `AGENTS.md` |
+| `src/` | `.dox/src/AGENTS.md` |
+| `src/hotkeys/` | `.dox/src/hotkeys/AGENTS.md` |
+
+- Never create `AGENTS.md` beside source files.
+- When a folder is created, moved or deleted, do the same to its doc and to the parent's index.
+
+## Read before editing
+
+1. Read this file and list the files you expect to touch.
+2. For each one, read every `.dox/<path>/AGENTS.md` from the root down to its folder.
+3. The closest doc rules local details, but may not weaken this file.
+4. If a folder that is a lasting boundary has no doc, create it.
+
+Do not rely on memory: read the chain again in every session.
+
+## Update after editing
+
+Every meaningful change ends with a DOX pass. Update the closest doc when a change affects:
+
+- purpose, ownership, contracts, workflow, inputs, outputs or side effects
+- a decision: one taken by the user, or a choice between real alternatives
+- user preferences
+- the docs themselves, including the parent's index
+
+Small edits that change none of these may leave the docs as they are.
+
+## Doc shape
+
+Sections, in this order: Purpose, Ownership, Local Contracts, Decisions, Work Guidance,
+Verification, Child DOX Index. Leave a section empty if there is nothing to say yet.
+
+**Decisions** holds what was decided and why, so that nobody undoes it by accident:
+
+- One bullet each: the decision in bold, then the reason and the rejected alternative if there was one.
+- Write `(user)` after a decision the user took, and `(inferred)` after a reason deduced from the code.
+- When a decision changes, rewrite its bullet. Git keeps the history.
+
+## Style
+
+- English, concise and current. Stable contracts, not a diary.
+- Broad rules in parent docs, details in child docs, nothing twice.
+- Delete stale notes.
+
+## Closeout
+
+1. Check the changed paths against their DOX chain and update docs and indexes.
+2. Run the checks in Build Requirements.
+3. Say which docs were left unchanged on purpose and why.
+
+## User preferences
+
+Record lasting preferences here or in the closest child doc.
+
+- Large features are split into roadmap steps. Implement and commit one step, then wait for the user
+  to test it before starting the next.
+
+## Child DOX Index
+
+| Scope | Doc | Owns |
+|---|---|---|
+| `src/` | [`.dox/src/AGENTS.md`](.dox/src/AGENTS.md) | The application and its modules |
+| `explorer_hook/` | [`.dox/explorer_hook/AGENTS.md`](.dox/explorer_hook/AGENTS.md) | Library loaded into Explorer |
+| `installer/` | [`.dox/installer/AGENTS.md`](.dox/installer/AGENTS.md) | Inno Setup installer |
+| `.github/` | [`.dox/.github/AGENTS.md`](.dox/.github/AGENTS.md) | Release workflow |
+| `docs/` | [`.dox/docs/AGENTS.md`](.dox/docs/AGENTS.md) | Manual test checklist |
+| `assets/` | [`.dox/assets/AGENTS.md`](.dox/assets/AGENTS.md) | Icons, tray digits, fonts |
+
+`.cargo/config.toml` links the C runtime statically: without it, releases do not open on a Windows
+without the Visual C++ runtime. `tests/` and `tools/` need no doc of their own.
