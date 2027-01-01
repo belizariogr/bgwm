@@ -12,10 +12,8 @@ pub enum HotkeyAction {
     MoveWindowToWorkspace(u32),
     LaunchExecutable(String),
     Window(WindowCommand),
-    /// While this has a hotkey, Win alone does nothing.
-    OpenStartMenu,
-    /// Only keeps the combo from everyone else.
-    Nothing,
+    /// Types the other combo instead, or nothing. Only the hook does this.
+    Remap(Option<KeyCombo>),
 }
 
 impl HotkeyAction {
@@ -25,7 +23,7 @@ impl HotkeyAction {
     }
 }
 
-pub(super) type KeyCombo = (Modifiers, u16);
+pub type KeyCombo = (Modifiers, u16);
 
 pub(super) trait HotkeyApi {
     /// Returns false when the combo is owned by someone else.

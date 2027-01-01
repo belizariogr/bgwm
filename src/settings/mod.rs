@@ -4,8 +4,8 @@ use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 
 use crate::config::{
-    is_executable_full_path, ActiveWindowSettings, AppRule, Config, ConfigError, SettingsWindow,
-    TilingSpacing, WorkspaceLayout,
+    is_executable_full_path, ActiveWindowSettings, AppRule, Config, ConfigError, KeyRemap,
+    SettingsWindow, TilingSpacing, WorkspaceLayout,
 };
 use crate::hotkeys::{hotkey_help_sections, WindowCommand};
 use crate::process_job::ChildProcessJob;
@@ -170,8 +170,7 @@ impl eframe::App for SettingsApp {
                                 SettingsTab::Hotkeys => {
                                     self.draw_hotkeys_tab(ui);
                                     self.draw_window_hotkeys(ui);
-                                    self.draw_start_menu_hotkey(ui);
-                                    self.draw_disabled_hotkeys(ui);
+                                    self.draw_key_remaps(ui);
                                 }
                                 SettingsTab::Tiling => {
                                     self.draw_tiling_tab(ui);
@@ -649,64 +648,35 @@ impl SettingsApp {
         );
     }
 
-    fn draw_start_menu_hotkey(&mut self, ui: &mut egui::Ui) {
-        section_card(
-            ui,
-            "Start menu",
-            "Opens the Start menu instead of the Win key, which then does nothing when pressed alone. Leave it empty to keep the Win key.",
-            |ui| {
-                let spacing = ui.spacing().item_spacing.x;
-                let width = hotkey_binding_width(ui.available_width(), spacing);
-                egui::Grid::new("start_menu_hotkey_grid").num_columns(2).min_row_height(GRID_ROW_HEIGHT).show(ui, |ui| {
-                    ui.label(RichText::new("Open the Start menu with").color(Color32::WHITE));
-                    hotkey_binding_field(
-                        ui,
-                        width,
-                        GRID_ROW_HEIGHT,
-                        self.config.start_menu_hotkey.clone(),
-                        "Win key alone, or e.g. Win+Space",
-                        |text| self.config.start_menu_hotkey = text,
-                    );
-                });
-            },
-        );
-    }
-
-    fn draw_disabled_hotkeys(&mut self, ui: &mut egui::Ui) {
+    fn draw_key_remaps(&mut self, ui: &mut egui::Ui) {
         let mut add_clicked = false;
         let mut remove_idx = None;
         section_card_with_action(
             ui,
-            "Disabled hotkeys",
-            "They do nothing, neither in Windows nor in programs, in all workspaces.",
+            "Key remaps",
+            "The first key or combo types the second one instead. Leave the second one empty to disable the first. Win alone is also a key: Win+Space to Win opens the Start menu with Win+Space.",
             |ui| {
-                add_clicked = secondary_button(ui, "+ Add hotkey").clicked();
+                add_clicked = secondary_button(ui, "+ Add remap").clicked();
             },
             |ui| {
-                if self.config.disabled_hotkeys.is_empty() {
-                    ui.label(RichText::new("No hotkeys are disabled.").color(TEXT_MUTED));
+                if self.config.key_remaps.is_empty() {
+                    ui.label(RichText::new("No keys are remapped.").color(TEXT_MUTED));
                 }
                 let spacing = ui.spacing().item_spacing.x;
                 let width = hotkey_binding_width(ui.available_width(), spacing);
-                for (idx, hotkey) in self.config.disabled_hotkeys.iter_mut().enumerate() {
+                for (idx, remap) in self.config.key_remaps.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
-                        let text = hotkey.clone();
-                        hotkey_binding_field(
-                            ui,
-                            width,
-                            GRID_ROW_HEIGHT,
-                            text,
-                            "e.g. Win+H",
-                            |text| {
-                                *hotkey = text;
-                            },
-                        );
+                        let from = remap.from.clone();
+                        hotkey_binding_field(ui, width, GRID_ROW_HEIGHT, from, "e.g. CapsLock", |text| remap.from = text);
+                        ui.label(RichText::new("to").color(TEXT_MUTED));
+                        let to = remap.to.clone();
+                        hotkey_binding_field(ui, width, GRID_ROW_HEIGHT, to, "nothing (disabled)", |text| remap.to = text);
                         let remove =
                             egui::Button::new(RichText::new("\u{1F5D1}").size(16.0).color(ERROR))
                                 .fill(Color32::TRANSPARENT)
                                 .stroke(Stroke::new(1.0_f32, BORDER))
                                 .min_size(Vec2::splat(APP_RULE_DELETE_BUTTON_SIZE));
-                        if ui.add(remove).on_hover_text("Enable it again").clicked() {
+                        if ui.add(remove).on_hover_text("Remove this remap").clicked() {
                             remove_idx = Some(idx);
                         }
                     });
@@ -714,10 +684,10 @@ impl SettingsApp {
             },
         );
         if let Some(idx) = remove_idx {
-            self.config.disabled_hotkeys.remove(idx);
+            self.config.key_remaps.remove(idx);
         }
         if add_clicked {
-            self.config.disabled_hotkeys.push(String::new());
+            self.config.key_remaps.push(KeyRemap::default());
         }
     }
 
@@ -1413,8 +1383,8 @@ impl SettingsApp {
 
     fn apply(&mut self) -> Result<(), ConfigError> {
         self.config
-            .disabled_hotkeys
-            .retain(|hotkey| !hotkey.trim().is_empty());
+            .key_remaps
+            .retain(|remap| !(remap.from.trim().is_empty() && remap.to.trim().is_empty()));
         self.config.settings_window =
             SettingsWindow::clamp(self.last_window_size.x, self.last_window_size.y);
         self.config.validate()?;

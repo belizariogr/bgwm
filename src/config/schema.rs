@@ -56,6 +56,15 @@ pub struct AppRule {
     pub launch_hotkey: String,
 }
 
+/// A key or combo that types another one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct KeyRemap {
+    pub from: String,
+    /// Empty: `from` does nothing.
+    #[serde(default)]
+    pub to: String,
+}
+
 /// How the windows of a workspace are placed.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -125,12 +134,8 @@ pub struct Config {
     /// `WindowCommand::key` → hotkey string. Empty turns it off.
     #[serde(default)]
     pub window_hotkeys: HashMap<String, String>,
-    /// Opens the Start menu instead of the Win key alone. Empty leaves that to the Win key.
     #[serde(default)]
-    pub start_menu_hotkey: String,
-    /// Combos that do nothing, neither in Windows nor in programs.
-    #[serde(default)]
-    pub disabled_hotkeys: Vec<String>,
+    pub key_remaps: Vec<KeyRemap>,
     /// 1-based workspace index → icon spec (`"<style>:<name>"`) shown in the tray.
     /// Missing/empty means the workspace number is rendered instead.
     #[serde(default)]
@@ -182,8 +187,7 @@ impl Default for Config {
                 .iter()
                 .map(|command| (command.key().into(), command.default_hotkey().into()))
                 .collect(),
-            start_menu_hotkey: String::new(),
-            disabled_hotkeys: Vec::new(),
+            key_remaps: Vec::new(),
             workspace_icons: HashMap::new(),
             workspace_layouts: HashMap::new(),
             first_window_only: Vec::new(),
@@ -264,17 +268,7 @@ impl Config {
             seen.push(hotkey);
         }
 
-        if let Some(hotkey) = self.start_menu_binding()? {
-            if seen.contains(&hotkey) {
-                return Err(ConfigError::Validation(format!(
-                    "duplicate hotkey binding: {}",
-                    self.start_menu_hotkey
-                )));
-            }
-            seen.push(hotkey);
-        }
-
-        for hotkey in self.disabled_bindings()? {
+        for (hotkey, _) in self.remap_bindings()? {
             if seen.contains(&hotkey) {
                 return Err(ConfigError::Validation(format!(
                     "duplicate hotkey binding: {}",
@@ -414,8 +408,7 @@ impl Config {
                 .values()
                 .chain(self.move_hotkeys.values())
                 .chain(self.window_hotkeys.values())
-                .chain([&self.start_menu_hotkey])
-                .chain(&self.disabled_hotkeys)
+                .chain(self.key_remaps.iter().map(|remap| &remap.from))
                 .chain(self.app_rules.iter().map(|rule| &rule.launch_hotkey))
                 .any(|used| Hotkey::parse(used).ok() == default);
             let hotkey = if is_used {
@@ -428,30 +421,33 @@ impl Config {
         }
     }
 
-    /// `None` if the Win key alone opens the Start menu.
-    pub fn start_menu_binding(&self) -> Result<Option<Hotkey>, ConfigError> {
-        if self.start_menu_hotkey.trim().is_empty() {
-            return Ok(None);
-        }
-        Hotkey::parse(&self.start_menu_hotkey)
-            .map(Some)
-            .map_err(|e| ConfigError::Validation(format!("invalid Start menu hotkey: {e}")))
-    }
-
-    pub fn disabled_bindings(&self) -> Result<Vec<Hotkey>, ConfigError> {
-        self.disabled_hotkeys
+    /// What each key types instead; `None` is nothing.
+    pub fn remap_bindings(&self) -> Result<Vec<(Hotkey, Option<Hotkey>)>, ConfigError> {
+        let parse = |text: &str| {
+            Hotkey::parse_key(text)
+                .map_err(|e| ConfigError::Validation(format!("invalid key remap \"{text}\": {e}")))
+        };
+        self.key_remaps
             .iter()
-            .filter(|text| !text.trim().is_empty())
-            .map(|text| {
-                let hotkey = Hotkey::parse(text).map_err(|e| {
-                    ConfigError::Validation(format!("invalid disabled hotkey {text}: {e}"))
-                })?;
-                if hotkey.types_text() {
+            .map(|remap| {
+                let from = parse(&remap.from)?;
+                if remap.to.trim().is_empty() {
+                    if from.is_essential() {
+                        return Err(ConfigError::Validation(format!(
+                            "{} cannot be disabled: it is needed for typing",
+                            remap.from
+                        )));
+                    }
+                    return Ok((from, None));
+                }
+                let to = parse(&remap.to)?;
+                if from == to {
                     return Err(ConfigError::Validation(format!(
-                        "{text} alone cannot be disabled: it is needed for typing"
+                        "{} is remapped to itself",
+                        remap.from
                     )));
                 }
-                Ok(hotkey)
+                Ok((from, Some(to)))
             })
             .collect()
     }
@@ -626,41 +622,47 @@ mod tests {
         assert!(bindings.iter().all(|(other, _)| *other != command));
     }
 
-    #[test]
-    fn disabled_hotkeys_are_validated() {
-        let with = |hotkeys: &[&str]| Config {
-            disabled_hotkeys: hotkeys.iter().map(|text| (*text).into()).collect(),
+    fn with_remaps(remaps: &[(&str, &str)]) -> Config {
+        Config {
+            key_remaps: remaps
+                .iter()
+                .map(|(from, to)| KeyRemap {
+                    from: (*from).into(),
+                    to: (*to).into(),
+                })
+                .collect(),
             ..Config::default()
-        };
-        let config = with(&["Win+H", "", "Ctrl+Shift+Esc", "F1"]);
-        config.validate().unwrap();
-        assert_eq!(config.disabled_bindings().unwrap().len(), 3);
-        let json = serde_json::to_string(&config).unwrap();
-        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
-        // Twice, used for something else, wrong, or needed for typing.
-        for wrong in [
-            &["Win+H", "win+h"][..],
-            &["Win+1"],
-            &["Win+"],
-            &["A"],
-            &["Shift+A"],
-        ] {
-            assert!(with(wrong).validate().is_err(), "{wrong:?}");
         }
     }
 
     #[test]
-    fn start_menu_hotkey_is_optional_and_validated() {
-        let mut config = Config::default();
-        assert!(config.start_menu_binding().unwrap().is_none());
-        config.start_menu_hotkey = "Win+Space".into();
+    fn key_remaps_are_validated() {
+        let config = with_remaps(&[
+            ("Win+H", ""),
+            ("CapsLock", ""),
+            ("A", "B"),
+            ("B", "A"),
+            ("F1", "Win+1"),
+            ("Win", "Win+Space"),
+            ("Win+Space", "Win"),
+        ]);
         config.validate().unwrap();
-        assert!(config.start_menu_binding().unwrap().is_some());
+        assert_eq!(config.remap_bindings().unwrap().len(), 7);
         let json = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
-        for wrong in ["Win+1", "Win"] {
-            config.start_menu_hotkey = wrong.into();
-            assert!(config.validate().is_err());
+        // Twice, used for something else, wrong, to itself, or needed for typing.
+        for wrong in [
+            &[("Win+H", ""), ("win+h", "F1")][..],
+            &[("Win+1", "F1")],
+            &[("Win+", "F1")],
+            &[("", "F1")],
+            &[("F1", "Ctrl")],
+            &[("F1", "f1")],
+            &[("A", "")],
+            &[("Shift+A", "")],
+            &[("Enter", "")],
+        ] {
+            assert!(with_remaps(wrong).validate().is_err(), "{wrong:?}");
         }
     }
 

@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use thiserror::Error;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_ADD, VK_F1, VK_F24, VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT,
+    VIRTUAL_KEY, VK_ADD, VK_APPS, VK_BACK, VK_CAPITAL, VK_DELETE, VK_END, VK_F1, VK_HOME,
+    VK_INSERT, VK_LWIN, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+    VK_MEDIA_STOP, VK_NEXT, VK_NUMLOCK, VK_OEM_MINUS, VK_OEM_PLUS, VK_PAUSE, VK_PRIOR, VK_SCROLL,
+    VK_SNAPSHOT, VK_SUBTRACT, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -86,10 +89,42 @@ impl PartialEq for Hotkey {
 impl Eq for Hotkey {}
 
 impl Hotkey {
-    /// Without Win, Ctrl or Alt only function keys are not needed for writing and editing.
-    pub fn types_text(&self) -> bool {
+    /// Needed for writing and moving around, so the keyboard would be broken without it.
+    pub fn is_essential(&self) -> bool {
+        const KEYS: [&str; 12] = [
+            "Space",
+            "Enter",
+            "Tab",
+            "Backspace",
+            "Delete",
+            "Escape",
+            "Left",
+            "Right",
+            "Up",
+            "Down",
+            "+",
+            "-",
+        ];
         let Modifiers { ctrl, alt, win, .. } = self.modifiers;
-        !(ctrl || alt || win || (VK_F1.0..=VK_F24.0).contains(&self.key.0))
+        let types = u8::try_from(self.key.0)
+            .is_ok_and(|key| key.is_ascii_digit() || key.is_ascii_uppercase());
+        !(ctrl || alt || win)
+            && (types
+                || KEYS
+                    .into_iter()
+                    .any(|key| token_to_vk(key) == Some(self.key)))
+    }
+
+    /// For remaps, where `Win` alone is a key like the others.
+    pub fn parse_key(input: &str) -> Result<Self, HotkeyParseError> {
+        if matches!(normalize_token(input.trim()), Some(ModifierToken::Win)) {
+            return Ok(Self {
+                modifiers: Modifiers::NONE,
+                key: VK_LWIN,
+                display: "Win".into(),
+            });
+        }
+        Self::parse(input)
     }
 
     pub fn parse(input: &str) -> Result<Self, HotkeyParseError> {
@@ -186,19 +221,13 @@ fn token_to_vk(token: &str) -> Option<VIRTUAL_KEY> {
         }
     }
 
+    if let Some(number) = upper.strip_prefix('F').and_then(|n| n.parse::<u16>().ok()) {
+        return (1..=24)
+            .contains(&number)
+            .then(|| VIRTUAL_KEY(VK_F1.0 + number - 1));
+    }
+
     match upper.as_str() {
-        "F1" => Some(VIRTUAL_KEY(0x70)),
-        "F2" => Some(VIRTUAL_KEY(0x71)),
-        "F3" => Some(VIRTUAL_KEY(0x72)),
-        "F4" => Some(VIRTUAL_KEY(0x73)),
-        "F5" => Some(VIRTUAL_KEY(0x74)),
-        "F6" => Some(VIRTUAL_KEY(0x75)),
-        "F7" => Some(VIRTUAL_KEY(0x76)),
-        "F8" => Some(VIRTUAL_KEY(0x77)),
-        "F9" => Some(VIRTUAL_KEY(0x78)),
-        "F10" => Some(VIRTUAL_KEY(0x79)),
-        "F11" => Some(VIRTUAL_KEY(0x7A)),
-        "F12" => Some(VIRTUAL_KEY(0x7B)),
         "TAB" => Some(VIRTUAL_KEY(0x09)),
         "SPACE" => Some(VIRTUAL_KEY(0x20)),
         "ENTER" | "RETURN" => Some(VIRTUAL_KEY(0x0D)),
@@ -207,6 +236,26 @@ fn token_to_vk(token: &str) -> Option<VIRTUAL_KEY> {
         "RIGHT" => Some(VIRTUAL_KEY(0x27)),
         "UP" => Some(VIRTUAL_KEY(0x26)),
         "DOWN" => Some(VIRTUAL_KEY(0x28)),
+        "BACKSPACE" => Some(VK_BACK),
+        "INSERT" | "INS" => Some(VK_INSERT),
+        "DELETE" | "DEL" => Some(VK_DELETE),
+        "HOME" => Some(VK_HOME),
+        "END" => Some(VK_END),
+        "PAGEUP" | "PGUP" => Some(VK_PRIOR),
+        "PAGEDOWN" | "PGDN" => Some(VK_NEXT),
+        "CAPSLOCK" | "CAPS" => Some(VK_CAPITAL),
+        "NUMLOCK" => Some(VK_NUMLOCK),
+        "SCROLLLOCK" => Some(VK_SCROLL),
+        "PRINTSCREEN" | "PRTSC" => Some(VK_SNAPSHOT),
+        "PAUSE" => Some(VK_PAUSE),
+        "MENU" => Some(VK_APPS),
+        "VOLUMEUP" => Some(VK_VOLUME_UP),
+        "VOLUMEDOWN" => Some(VK_VOLUME_DOWN),
+        "MUTE" => Some(VK_VOLUME_MUTE),
+        "PLAYPAUSE" => Some(VK_MEDIA_PLAY_PAUSE),
+        "NEXTTRACK" => Some(VK_MEDIA_NEXT_TRACK),
+        "PREVTRACK" => Some(VK_MEDIA_PREV_TRACK),
+        "STOPTRACK" => Some(VK_MEDIA_STOP),
         "+" | "PLUS" => Some(VK_OEM_PLUS),
         "-" | "MINUS" => Some(VK_OEM_MINUS),
         _ => None,
@@ -281,7 +330,7 @@ pub fn hotkey_help_sections() -> &'static [HotkeyHelpSection] {
             title: "Special keys",
             entries: &[
                 HotkeyHelpEntry {
-                    primary: "F1–F12",
+                    primary: "F1–F24",
                     aliases: &[],
                 },
                 HotkeyHelpEntry {
@@ -314,6 +363,86 @@ pub fn hotkey_help_sections() -> &'static [HotkeyHelpSection] {
                 },
                 HotkeyHelpEntry {
                     primary: "Down",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "Backspace",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "Insert",
+                    aliases: &["Ins"],
+                },
+                HotkeyHelpEntry {
+                    primary: "Delete",
+                    aliases: &["Del"],
+                },
+                HotkeyHelpEntry {
+                    primary: "Home",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "End",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "PageUp",
+                    aliases: &["PgUp"],
+                },
+                HotkeyHelpEntry {
+                    primary: "PageDown",
+                    aliases: &["PgDn"],
+                },
+                HotkeyHelpEntry {
+                    primary: "CapsLock",
+                    aliases: &["Caps"],
+                },
+                HotkeyHelpEntry {
+                    primary: "NumLock",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "ScrollLock",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "PrintScreen",
+                    aliases: &["PrtSc"],
+                },
+                HotkeyHelpEntry {
+                    primary: "Pause",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "Menu",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "VolumeUp",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "VolumeDown",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "Mute",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "PlayPause",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "NextTrack",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "PrevTrack",
+                    aliases: &[],
+                },
+                HotkeyHelpEntry {
+                    primary: "StopTrack",
                     aliases: &[],
                 },
                 HotkeyHelpEntry {
@@ -381,7 +510,26 @@ mod tests {
         assert!(sections[2]
             .entries
             .iter()
-            .any(|entry| entry.primary == "F1–F12"));
+            .any(|entry| entry.primary == "F1–F24"));
+    }
+
+    #[test]
+    fn every_key_in_the_help_is_understood() {
+        for entry in hotkey_help_sections()[2].entries {
+            for key in [entry.primary].iter().chain(entry.aliases) {
+                let first = key.split('–').next().unwrap();
+                assert!(Hotkey::parse(first).is_ok(), "{key}");
+            }
+        }
+        assert_eq!(Hotkey::parse("F24").unwrap().key.0, 0x87);
+        assert!(Hotkey::parse("F25").is_err() && Hotkey::parse("F0").is_err());
+    }
+
+    #[test]
+    fn win_alone_is_a_key_only_for_remaps() {
+        assert_eq!(Hotkey::parse_key(" win ").unwrap().key, VK_LWIN);
+        assert!(Hotkey::parse_key("Win+E").unwrap().modifiers.win);
+        assert!(Hotkey::parse("Win").is_err() && Hotkey::parse_key("Ctrl").is_err());
     }
 
     #[test]

@@ -30,6 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::hook::{MASK_ID, MASK_KEY};
+use super::registry::KeyCombo;
 use super::Modifiers;
 use crate::virtual_desktop;
 
@@ -44,6 +45,8 @@ const ARRIVAL_TIMEOUT: Duration = Duration::from_millis(40);
 pub(super) enum WindowsAction {
     StartMenu,
     Combo(Combo),
+    /// Another combo than the one that was pressed.
+    Type(KeyCombo),
 }
 
 /// Win + `vk`. The other modifiers are really pressed, so they are not sent.
@@ -77,7 +80,7 @@ pub(super) fn may_repeat(vk: u16) -> bool {
 }
 
 /// Closes it if it is open, like the Win key.
-pub fn open_start_menu() {
+pub(super) fn open_start_menu() {
     // SAFETY: the strings are static, and posting a message has no memory preconditions.
     let result = unsafe {
         FindWindowW(w!("Shell_TrayWnd"), None).and_then(|taskbar| {

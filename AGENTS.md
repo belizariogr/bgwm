@@ -20,8 +20,8 @@ BGWM enhances Windows virtual desktops (workspaces) with configurable global hot
 - Hotkeys may include the **Windows (Super) key**.
 - **Super-key behavior:**
   - When a registered hotkey uses Super (e.g. `Win+E`), only that combo is intercepted; the default OS action for that combo is suppressed (Explorer does not open).
-  - Pressing **Super alone** must still open the Start menu normally, unless the user chose another hotkey
-    for that (`start_menu_hotkey`, off by default). Then Super alone does nothing.
+  - Pressing **Super alone** must still open the Start menu normally, unless the user remapped it
+    in the settings (`key_remaps`).
   - BGWM hotkeys always win over any other owner (Explorer, games, virtual machines), including programs that ask for them later. Never close or restart another program, Explorer included, to get a hotkey.
   - Implement via a low-level keyboard hook (`src/hotkeys/hook.rs`), reinstalled every second so it stays in front of other hooks.
   - While any hotkey uses Win, the hook keeps the physical Win key from Windows. Never open and close the Start menu to hide a problem: it flashes on screen.

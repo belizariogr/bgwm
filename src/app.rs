@@ -242,8 +242,7 @@ impl BgwmApp {
         let move_window = config.move_bindings().unwrap_or_default();
         let launch = config.launch_bindings().unwrap_or_default();
         let window = config.window_bindings().unwrap_or_default();
-        let start_menu = config.start_menu_binding().unwrap_or_default();
-        let disabled = config.disabled_bindings().unwrap_or_default();
+        let remaps = config.remap_bindings().unwrap_or_default();
 
         let switch = switch
             .into_iter()
@@ -257,16 +256,15 @@ impl BgwmApp {
         let window = window
             .into_iter()
             .map(|(command, hotkey)| (hotkey, HotkeyAction::Window(command)));
+        let remaps = remaps.into_iter().map(|(from, to)| {
+            let to = to.map(|to| (to.modifiers, to.key.0));
+            (from, HotkeyAction::Remap(to))
+        });
         let mut bindings: HotkeyBindings = switch
             .chain(move_window)
             .chain(launch)
             .chain(window)
-            .chain(start_menu.map(|hotkey| (hotkey, HotkeyAction::OpenStartMenu)))
-            .chain(
-                disabled
-                    .into_iter()
-                    .map(|hotkey| (hotkey, HotkeyAction::Nothing)),
-            )
+            .chain(remaps)
             .collect();
         let number_pad: HotkeyBindings = bindings
             .iter()
@@ -570,8 +568,8 @@ impl BgwmApp {
                 self.launch_or_focus_executable(&executable);
             }
             HotkeyAction::Window(command) => self.run_window_command(command),
-            HotkeyAction::OpenStartMenu => crate::hotkeys::open_start_menu(),
-            HotkeyAction::Nothing => {}
+            // Done by the hotkey thread.
+            HotkeyAction::Remap(_) => {}
         }
     }
 

@@ -246,7 +246,7 @@ impl EngineThread {
         }
     }
 
-    fn apply(&mut self, bindings: HotkeyBindings) {
+    fn apply(&mut self, mut bindings: HotkeyBindings) {
         let mut by_combo = HashMap::new();
         for (hotkey, action) in &bindings {
             by_combo
@@ -255,6 +255,8 @@ impl EngineThread {
         }
         self.hook.set_bindings(by_combo);
 
+        // A registered combo would also catch the keys that another remap types.
+        bindings.retain(|(_, action)| !matches!(action, HotkeyAction::Remap(_)));
         self.registry.apply(&mut Win32, bindings);
         if let Err(e) =
             explorer_keys::sync(&self.registry.combos(), &self.registry.missing_combos())

@@ -14,6 +14,7 @@ working for everything else.
   an entry there and its action in `src/app.rs`.
 - `window_drag.rs`: mouse hook that moves a window dragged with Win held.
 - `win_key.rs`: gives Windows back what belongs to it.
+- `remap.rs`: types the combo that replaces another one.
 - `explorer_keys.rs`: Explorer's `DisabledHotkeys` setting.
 - `foreground.rs`: focus changes, for the hook and the log.
 - `parser.rs`: text to hotkey and back, and the help shown in Settings.
@@ -51,9 +52,16 @@ working for everything else.
   It works in floating workspaces too. It asks as the close button does, so unsaved work is not lost, and
   never reaches the desktop, where it would ask to shut down.
 
-- **A list of hotkeys can be disabled** (user): they are bindings that do nothing, so the combo reaches
-  neither Windows nor programs. Keys needed for typing are refused, or a typing error in the settings would
-  take a letter from the keyboard. `Ctrl+Alt+Del` cannot be disabled by any program.
+- **Any key or combo can be remapped to another one, or to nothing** (user). One list for both, instead of a
+  separate list of disabled hotkeys. Keys needed for typing cannot be mapped to nothing, or a typing error
+  in the settings would take a letter from the keyboard.
+- **`Win` alone is a key in remaps** (user), on both sides. `Win+Space` to `Win` and `Win` to nothing replace
+  the separate Start menu hotkey of 1.1.0, whose setting is not converted (user). Other modifiers alone are refused: they always reach Windows.
+- **Remaps are not registered with `RegisterHotKey`**, only hooked. Registration would also catch the keys that
+  another remap types, and two swapped keys would never end. So in elevated windows they need an elevated BGWM.
+- **The target is not remapped again, but runs a BGWM hotkey** with that combo.
+- **Each press or auto-repeat types the whole target**, releases included, so nothing stays pressed if a
+  key-up is missed. The price: a game sees taps, not a held key.
 
 - **`+` is a separator and also a key**: the last one of `Win++` is the key. A hotkey with `+` or `-`
   also works in the number pad, where they are other keys for Windows.
@@ -66,10 +74,6 @@ working for everything else.
 - **Settings does not ask for administrator rights because of window hotkeys.** Those combos are only lost
   while an elevated window is focused, which BGWM cannot move without such rights, and `Win+arrows` cannot
   be freed, so the message would never go away.
-
-- **The Start menu can get its own hotkey, and then Win alone does nothing** (user). Off by default. The
-  Win key is kept from Windows for that even if no other hotkey uses it. In an elevated window Win alone
-  still opens it, unless BGWM is elevated too.
 
 - **Holding Win and dragging a window from anywhere moves it** (user). Off by default, and the mouse hook
   exists only while it is on, as it sees every mouse event. The program does not get the click. Windows

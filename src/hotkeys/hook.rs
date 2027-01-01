@@ -38,6 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::registry::{HotkeyAction, KeyCombo};
+use super::remap::{self, WIN_ALONE};
 use super::win_key::{self, Combo, WindowsAction, OWN_INPUT};
 use super::{window_drag, Modifiers};
 
@@ -127,6 +128,23 @@ impl Keys {
             .filter(|action| !(self.window_hotkeys_off && action.needs_tiles()))
     }
 
+    /// Instead of a remapped combo. `target` is never remapped again, so two keys can be swapped.
+    fn remap(&self, target: Option<KeyCombo>) -> Decision {
+        let Some(target) = target else {
+            return Decision::Swallow;
+        };
+        if target == WIN_ALONE {
+            return Decision::Return(WindowsAction::StartMenu);
+        }
+        match self.action(target) {
+            Some(action) if !matches!(action, HotkeyAction::Remap(_)) => Decision::Fire {
+                action: action.clone(),
+                deliver: false,
+            },
+            _ => Decision::Return(WindowsAction::Type(target)),
+        }
+    }
+
     /// `is_down` is the state of a key according to Windows, before this event.
     fn on_key(
         &mut self,
@@ -184,6 +202,16 @@ impl Keys {
         if let Some((key, last)) = self.repeating {
             if key == vk && time.wrapping_sub(last) <= REPEAT_WINDOW_MS {
                 self.repeating = Some((vk, time));
+                if let Some(HotkeyAction::Remap(target)) = self.action((pressed, vk)) {
+                    return match self.remap(*target) {
+                        Decision::Return(WindowsAction::Type((modifiers, key)))
+                            if !modifiers.win || win_key::may_repeat(key) =>
+                        {
+                            Decision::Return(WindowsAction::Type((modifiers, key)))
+                        }
+                        _ => Decision::Swallow,
+                    };
+                }
                 return if self.is_kept_combo(vk, pressed, win_known) && win_key::may_repeat(vk) {
                     Decision::Return(WindowsAction::Combo(Combo::new(pressed, vk)))
                 } else {
@@ -195,6 +223,12 @@ impl Keys {
         self.fired.remove(&vk);
         self.hidden.remove(&vk);
         match self.action((pressed, vk)).cloned() {
+            Some(HotkeyAction::Remap(target)) => {
+                self.repeating = Some((vk, time));
+                self.fired.insert(vk);
+                self.hidden.insert(vk);
+                self.remap(target)
+            }
             Some(action) => {
                 self.repeating = Some((vk, time));
                 self.fired.insert(vk);
@@ -219,12 +253,6 @@ impl Keys {
         }
     }
 
-    fn start_menu_has_hotkey(&self) -> bool {
-        self.bindings
-            .values()
-            .any(|action| *action == HotkeyAction::OpenStartMenu)
-    }
-
     /// For a mouse click at `time`. A held key repeats, so a Win key that was silent for long was
     /// probably released without us noticing.
     fn is_win_held(&self, time: u32, is_down: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
@@ -241,15 +269,16 @@ impl Keys {
             if !self.win.remove(&vk) {
                 return None;
             }
-            let opens_start = !self.win_used && !self.start_menu_has_hotkey();
-            return Some(if self.win.is_empty() && opens_start {
-                Decision::Return(WindowsAction::StartMenu)
-            } else {
-                Decision::Swallow
+            if !self.win.is_empty() || self.win_used {
+                return Some(Decision::Swallow);
+            }
+            return Some(match self.bindings.get(&WIN_ALONE) {
+                Some(HotkeyAction::Remap(target)) => self.remap(*target),
+                _ => Decision::Return(WindowsAction::StartMenu),
             });
         }
         let is_needed = self.win_drags_windows
-            || self.start_menu_has_hotkey()
+            || self.bindings.contains_key(&WIN_ALONE)
             || self.bindings.keys().any(|(modifiers, _)| modifiers.win);
         if win_known || !is_needed {
             return None;
@@ -439,6 +468,13 @@ impl KeyboardHook {
                     win_key::lock();
                     Self::forget_pressed_keys();
                 }
+                WindowsAction::Type((modifiers, vk))
+                    if win_key::is_lock(Combo::new(modifiers, vk)) =>
+                {
+                    win_key::lock();
+                    Self::forget_pressed_keys();
+                }
+                WindowsAction::Type(target) => remap::send(target, is_down),
                 WindowsAction::Combo(combo) => {
                     if !win_key::send(combo) {
                         debug!("synthetic input was dropped");
@@ -817,36 +853,73 @@ mod tests {
         assert_eq!(keys.on_key(KEY_1, true, 50, none), fire(1));
     }
 
-    #[test]
-    fn win_alone_does_nothing_if_the_start_menu_has_a_hotkey() {
-        let space = b' ' as u16;
-        let ctrl = Modifiers {
-            ctrl: true,
-            ..Modifiers::NONE
-        };
-        // Also when no hotkey uses Win.
-        for modifiers in [WIN, ctrl] {
-            let mut keys = Keys::default();
-            keys.bindings
-                .insert((modifiers, space), HotkeyAction::OpenStartMenu);
-            assert_eq!(keys.on_key(VK_LWIN.0, true, 0, none), Decision::Swallow);
-            assert_eq!(keys.on_key(VK_LWIN.0, false, 10, none), Decision::Swallow);
-            // Other combos still go to Windows.
-            keys.on_key(VK_LWIN.0, true, 20, none);
-            assert_eq!(keys.on_key(KEY_E, true, 30, none), returned(KEY_E, WIN));
-        }
+    const SPACE: u16 = b' ' as u16;
 
-        let mut keys = keys();
-        keys.bindings
-            .insert((WIN, space), HotkeyAction::OpenStartMenu);
-        keys.on_key(VK_LWIN.0, true, 0, none);
+    fn types(target: KeyCombo) -> Decision {
+        Decision::Return(WindowsAction::Type(target))
+    }
+
+    fn remaps(list: &[(KeyCombo, Option<KeyCombo>)]) -> Keys {
+        let mut keys = Keys::default();
+        for (from, to) in list {
+            keys.bindings.insert(*from, HotkeyAction::Remap(*to));
+        }
+        keys
+    }
+
+    #[test]
+    fn start_menu_moves_to_another_hotkey() {
+        let mut keys = remaps(&[((WIN, SPACE), Some(WIN_ALONE)), (WIN_ALONE, None)]);
+        assert_eq!(keys.on_key(VK_LWIN.0, true, 0, none), Decision::Swallow);
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 10, none), Decision::Swallow);
+        keys.on_key(VK_LWIN.0, true, 20, none);
         assert_eq!(
-            keys.on_key(space, true, 10, none),
-            Decision::Fire {
-                action: HotkeyAction::OpenStartMenu,
-                deliver: false
-            }
+            keys.on_key(SPACE, true, 30, none),
+            Decision::Return(WindowsAction::StartMenu)
         );
+        // Holding it does not open and close the menu.
+        assert_eq!(keys.on_key(SPACE, true, 600, none), Decision::Swallow);
+        assert_eq!(keys.on_key(SPACE, false, 610, none), Decision::Swallow);
+        // Other combos still go to Windows.
+        assert_eq!(keys.on_key(KEY_E, true, 620, none), returned(KEY_E, WIN));
+    }
+
+    #[test]
+    fn win_alone_types_another_combo_only_if_it_was_not_used() {
+        let mut keys = remaps(&[(WIN_ALONE, Some((WIN, SPACE)))]);
+        keys.on_key(VK_LWIN.0, true, 0, none);
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 10, none), types((WIN, SPACE)));
+        keys.on_key(VK_LWIN.0, true, 20, none);
+        assert_eq!(keys.on_key(KEY_E, true, 30, none), returned(KEY_E, WIN));
+        keys.on_key(KEY_E, false, 40, none);
+        assert_eq!(keys.on_key(VK_LWIN.0, false, 50, none), Decision::Swallow);
+    }
+
+    #[test]
+    fn remapped_key_repeats_and_is_never_seen() {
+        let (from, to) = ((Modifiers::NONE, KEY_1), (Modifiers::NONE, KEY_2));
+        // Swapped keys do not go round in circles.
+        let mut keys = remaps(&[(from, Some(to)), (to, Some(from))]);
+        assert_eq!(keys.on_key(KEY_1, true, 0, none), types(to));
+        assert_eq!(keys.on_key(KEY_1, true, 500, none), types(to));
+        assert_eq!(keys.on_key(KEY_1, false, 510, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_2, true, 520, none), types(from));
+
+        let mut keys = remaps(&[(from, None)]);
+        for time in [0, 500] {
+            assert_eq!(keys.on_key(KEY_1, true, time, none), Decision::Swallow);
+        }
+        assert_eq!(keys.on_key(KEY_1, false, 510, none), Decision::Swallow);
+        assert_eq!(keys.on_key(KEY_2, true, 520, none), Decision::Pass);
+    }
+
+    #[test]
+    fn remap_to_a_hotkey_of_ours_runs_it_once() {
+        let mut keys = keys();
+        let to = HotkeyAction::Remap(Some((WIN, KEY_1)));
+        keys.bindings.insert((Modifiers::NONE, KEY_E), to);
+        assert_eq!(keys.on_key(KEY_E, true, 0, none), fire(1));
+        assert_eq!(keys.on_key(KEY_E, true, 500, none), Decision::Swallow);
     }
 
     #[test]

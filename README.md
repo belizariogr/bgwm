@@ -72,13 +72,12 @@ Default bindings:
 | Switch window between floating and tiled (tiled workspaces) | `Win+Shift+F` |
 | Select the tile to the left, right, above or below | `Win+arrow` |
 | Move tile to the left, right, up or down | `Win+Shift+arrow` |
-| Open the Start menu instead of `Win` alone (**Settings > Hotkeys > Start menu**) | none |
 | Close the focused window | `Win+W` |
 | Flip the split of a tile between side by side and stacked | `Win+Shift+O` |
 | Grow or shrink a tile | `Win+Shift++` / `Win+Shift+-` |
 
 
-Under **Settings > Hotkeys > Disabled hotkeys** you can list combos that should do nothing, such as `Win+H`.
+Under **Settings > Hotkeys > Key remaps** a key or combo can type another one, such as `CapsLock` to `Escape`, or nothing, such as `Win+H` with an empty target. `Win` alone is also a key: to open the Start menu only with `Win+Space`, map `Win+Space` to `Win`, and `Win` to nothing. A held key is typed repeatedly, not held down, which some games notice. While a window running as administrator is focused, remaps work only if BGWM runs as administrator too.
 
 Example config fragment:
 

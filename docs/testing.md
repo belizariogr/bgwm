@@ -15,8 +15,11 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 
 - [ ] `Win+2` switches to workspace 2 without opening the Start menu.
 - [ ] Pressing **Win alone** still opens the Start menu.
-- [ ] Set **Settings > Hotkeys > Start menu** to `Win+Space` and save: it opens and closes the Start menu, Win alone does nothing, and other combos such as `Win+E` still work. Empty it: Win alone opens the menu again.
-- [ ] Add `Win+H` and a program combo such as `Ctrl+P` to **Settings > Hotkeys > Disabled hotkeys**: after saving they do nothing anywhere, Win alone still opens the Start menu, and removing them brings them back. `A` alone is refused.
+- [ ] In **Settings > Hotkeys > Key remaps** map `Win+Space` to `Win`, and `Win` to nothing: `Win+Space` opens and closes the Start menu, Win alone does nothing, and `Win+E` still works. Remove both: Win alone opens the menu again.
+- [ ] Map `Win` to `Win+Space`: Win alone changes the keyboard layout and the Start menu stays closed.
+- [ ] Map `Win+H` and `Ctrl+P` to nothing: they do nothing anywhere. `A` to nothing is refused.
+- [ ] Map `CapsLock` to `Escape`, `F8` to `Backspace` (held, it repeats), `F9` to `Win+2` (switches workspace), and swap two letters, also with Shift held.
+- [ ] Map `Alt+Q` to `Ctrl+C` and `Ctrl+Q` to `Alt+F4`: no menu opens, and no modifier stays pressed afterwards.
 - [ ] Turn on **Settings > General > Moving windows**: hold Win and drag a window by its content. It moves, the program gets no click, and the Start menu stays closed. Tiles swap and divide as with the title bar, Esc undoes it, and a maximized window is restored under the mouse. Without Win, and with it off, clicks are normal. Nothing happens in full screen.
 - [ ] Same with the **right button**: the right and bottom edges follow the mouse, the others stay, and no context menu opens. Neighbors of a tile follow. In the last tile at the right the left edge follows instead, in the last one below the top edge, also when it reaches its smallest size. A tile with the whole width or height of the screen keeps it. Esc undoes it, and a maximized window is no longer maximized. Without Win the right button is normal.
 - [ ] Unregistered combos (e.g. `Win+E` if not configured) keep default OS behavior.
