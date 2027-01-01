@@ -4,15 +4,22 @@ use tracing::error;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, WINEVENT_OUTOFCONTEXT,
+    CHILDID_SELF, EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT,
 };
 
 use super::{full_process_image_path_for_hwnd, is_main_window, process_id_for_hwnd};
 
 #[derive(Debug, Clone)]
 pub enum AppWindowEvent {
-    MainWindowShown { hwnd: isize, executable: String },
-    MainWindowDestroyed { pid: u32, hwnd: isize },
+    MainWindowShown {
+        hwnd: isize,
+        executable: String,
+    },
+    /// Any window, not only main ones. `pid` is `None` when the window is already gone.
+    WindowDestroyed {
+        pid: Option<u32>,
+        hwnd: isize,
+    },
 }
 
 pub struct WindowWatcher {
@@ -55,8 +62,8 @@ fn run_winevent_thread(tx: Sender<AppWindowEvent>) -> Result<(), WatcherError> {
         _hook: HWINEVENTHOOK,
         event: u32,
         hwnd_raw: HWND,
-        _id_object: i32,
-        _id_child: i32,
+        id_object: i32,
+        id_child: i32,
         _id_thread: u32,
         _time: u32,
     ) {
@@ -64,16 +71,16 @@ fn run_winevent_thread(tx: Sender<AppWindowEvent>) -> Result<(), WatcherError> {
             return;
         };
 
-        if hwnd_raw.0.is_null() {
+        // Carets, scroll bars and other parts of a window send the same events with its handle.
+        if hwnd_raw.0.is_null() || id_object != OBJID_WINDOW.0 || id_child != CHILDID_SELF as i32 {
             return;
         }
 
         let hwnd = hwnd_raw.0 as isize;
 
         if event == EVENT_OBJECT_DESTROY {
-            if let Some(pid) = process_id_for_hwnd(hwnd) {
-                let _ = tx.send(AppWindowEvent::MainWindowDestroyed { pid, hwnd });
-            }
+            let pid = process_id_for_hwnd(hwnd);
+            let _ = tx.send(AppWindowEvent::WindowDestroyed { pid, hwnd });
             return;
         }
 

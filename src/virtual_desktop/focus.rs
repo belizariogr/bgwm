@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use tracing::debug;
@@ -15,10 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, SW_RESTORE,
 };
 
-use crate::window_tracking::{is_main_window, process_id_for_hwnd};
-
-static FOCUS_EXCLUDED_PIDS: LazyLock<Mutex<HashSet<u32>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+use crate::window_tracking::is_main_window;
 
 const DESKTOP_FOCUS_DELAY: Duration = Duration::from_millis(50);
 
@@ -28,21 +23,8 @@ pub fn allow_foreground_from_background() {
     }
 }
 
-/// Records PIDs of processes that already had main windows when BGWM started.
-pub fn seed_startup_focus_exclusions() {
-    let mut pids = HashSet::new();
-    unsafe {
-        let lparam = LPARAM(&mut pids as *mut _ as isize);
-        let _ = EnumWindows(Some(collect_existing_process_pids), lparam);
-    }
-
-    let count = pids.len();
-    if let Ok(mut excluded) = FOCUS_EXCLUDED_PIDS.lock() {
-        *excluded = pids;
-    }
-    debug!("seeded {count} pre-existing process(es) into focus exclusion list");
-}
-
+/// Windows usually activates the last used window by itself. When it does not, this activates
+/// the first one in the stacking order, which is the last used.
 pub fn restore_focus_after_desktop_change() {
     let expected_workspace = match super::current_workspace_index() {
         Ok(idx) => idx,
@@ -56,6 +38,9 @@ pub fn restore_focus_after_desktop_change() {
             return;
         }
 
+        if is_last_used_window_active() {
+            return;
+        }
         if let Some(hwnd) = topmost_window_on_current_desktop() {
             activate_window(hwnd);
         }
@@ -79,6 +64,14 @@ pub fn focus_window_hwnd(hwnd: isize) -> bool {
     activate_window(HWND(hwnd as *mut _))
 }
 
+/// Checked first because an always-on-top window comes before the last used one.
+fn is_last_used_window_active() -> bool {
+    // SAFETY: no preconditions; the handle may be null, which `is_focus_candidate` rejects.
+    let foreground = unsafe { GetForegroundWindow() };
+    is_focus_candidate(foreground)
+        && winvd::is_window_on_current_desktop(foreground).unwrap_or(false)
+}
+
 fn topmost_window_on_current_desktop() -> Option<HWND> {
     let mut found = None;
     unsafe {
@@ -90,7 +83,7 @@ fn topmost_window_on_current_desktop() -> Option<HWND> {
 
 unsafe extern "system" fn enum_top_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let found = &mut *(lparam.0 as *mut Option<HWND>);
-    if !is_auto_focus_candidate(hwnd) {
+    if !is_focus_candidate(hwnd) {
         return BOOL(1);
     }
 
@@ -101,33 +94,6 @@ unsafe extern "system" fn enum_top_window(hwnd: HWND, lparam: LPARAM) -> BOOL {
         }
         _ => BOOL(1),
     }
-}
-
-unsafe extern "system" fn collect_existing_process_pids(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let pids = &mut *(lparam.0 as *mut HashSet<u32>);
-    if !is_main_window(hwnd) || is_own_process_window(hwnd) {
-        return BOOL(1);
-    }
-
-    if let Some(pid) = process_id_for_hwnd(hwnd.0 as isize) {
-        pids.insert(pid);
-    }
-
-    BOOL(1)
-}
-
-fn is_auto_focus_candidate(hwnd: HWND) -> bool {
-    is_focus_candidate(hwnd) && !is_focus_excluded(hwnd)
-}
-
-fn is_focus_excluded(hwnd: HWND) -> bool {
-    let Some(pid) = process_id_for_hwnd(hwnd.0 as isize) else {
-        return false;
-    };
-    FOCUS_EXCLUDED_PIDS
-        .lock()
-        .ok()
-        .is_some_and(|excluded| excluded.contains(&pid))
 }
 
 fn is_focus_candidate(hwnd: HWND) -> bool {
@@ -199,15 +165,5 @@ fn is_own_process_window(hwnd: HWND) -> bool {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         pid == GetCurrentProcessId()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seed_startup_focus_exclusions_does_not_panic() {
-        seed_startup_focus_exclusions();
     }
 }

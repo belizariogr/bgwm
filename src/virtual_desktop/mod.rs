@@ -50,10 +50,6 @@ pub fn on_desktop_changed() {
     focus::restore_focus_after_desktop_change();
 }
 
-pub fn init_focus_exclusions() {
-    focus::seed_startup_focus_exclusions();
-}
-
 pub fn focus_window_by_title(title: &str) -> bool {
     focus::focus_window_by_title(title)
 }

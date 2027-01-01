@@ -47,6 +47,8 @@ CloseApplicationsFilter={#MyAppExeName}
 ; The running app is force-closed (and, for silent updates, relaunched) by the
 ; [Code]/[Run] logic below, so let Setup not try to restart it itself.
 RestartApplications=no
+; Makes Explorer drop the icon it cached for the previous executable, which can be blank.
+ChangesAssociations=yes
 MinVersion=10.0
 
 [Languages]

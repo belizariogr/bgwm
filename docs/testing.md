@@ -17,6 +17,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Pressing **Win alone** still opens the Start menu.
 - [ ] Unregistered combos (e.g. `Win+E` if not configured) keep default OS behavior.
 - [ ] `Win+Shift+N` moves the focused window to workspace N and activates it.
+- [ ] Two windows on workspace 1, both open before BGWM: focus the older one, switch to 4 and back; the older one is active. Same with one opened after BGWM.
 - [ ] Release Win **before** the number: Start menu stays closed and no digit is typed.
 - [ ] `Win+E`, then `Win+2` without releasing Win: both work.
 - [ ] `Win+L`, unlock, then type normally: Win is not stuck and `Win+2` still works.
@@ -37,6 +38,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Desktop count matches Windows virtual desktop count after **Refresh desktop count**.
 - [ ] Editing hotkeys and clicking **Save & Apply** persists to `%LOCALAPPDATA%\bgwm\config.json`.
 - [ ] New hotkeys work without restarting the app.
+- [ ] The Settings window shows the BGWM icon in the taskbar, also after an update.
 
 ## Workspace pop-up (Windows 11, **Hide the Windows pop-up with the workspace name**)
 
@@ -50,6 +52,8 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 
 - [ ] Add a rule (e.g. `notepad.exe` → workspace 2).
 - [ ] Launch the app; its main window moves to workspace 2 and that desktop is activated.
+- [ ] Same with a program that creates helper windows while starting (e.g. BGMail), opened from the Start menu or taskbar.
+- [ ] Close it and open it again: it is routed again.
 
 ## Logging
 

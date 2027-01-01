@@ -179,7 +179,6 @@ impl BgwmApp {
         self.window_watcher = Some(WindowWatcher::start());
         self.last_config_mtime = settings::config_mtime();
         self.apply_popup_setting();
-        virtual_desktop::init_focus_exclusions();
         self.sync_startup_registration();
 
         match ChildProcessJob::new() {
@@ -508,15 +507,23 @@ impl BgwmApp {
 
     fn handle_app_window_event(&mut self, event: AppWindowEvent) {
         match event {
-            AppWindowEvent::MainWindowDestroyed { pid, hwnd } => {
-                self.pending_app_routes.retain(|route| route.pid != pid);
-                if self.pre_existing_pids.contains(&pid) && !process_has_main_window(pid) {
-                    self.pre_existing_pids.remove(&pid);
+            AppWindowEvent::WindowDestroyed { pid, hwnd } => {
+                // Programs destroy helper windows while starting: only this window counts,
+                // not the others of the same process.
+                self.pending_app_routes.retain(|route| route.hwnd != hwnd);
+                if let Some(pid) = pid {
+                    if self.pre_existing_pids.contains(&pid) && !process_has_main_window(pid) {
+                        self.pre_existing_pids.remove(&pid);
+                    }
                 }
-                if self.routed_main_hwnd.get(&pid).is_some_and(|&h| h == hwnd) {
-                    self.routed_processes.remove(&pid);
-                    self.routed_main_hwnd.remove(&pid);
-                }
+                let routed_processes = &mut self.routed_processes;
+                self.routed_main_hwnd.retain(|pid, main| {
+                    let keep = *main != hwnd;
+                    if !keep {
+                        routed_processes.remove(pid);
+                    }
+                    keep
+                });
             }
             AppWindowEvent::MainWindowShown { hwnd, executable } => {
                 let Some(pid) = process_id_for_hwnd(hwnd) else {
@@ -887,4 +894,56 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     app.prepare(proxy);
     event_loop.run_app(&mut app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app_with_pending_route(hwnd: isize, pid: u32) -> BgwmApp {
+        let mut app = BgwmApp::new(Config::default());
+        app.pending_app_routes.push(PendingAppRoute {
+            hwnd,
+            pid,
+            workspace: 2,
+            executable: "app.exe".into(),
+            attempt: 0,
+            due: Instant::now(),
+            switch_on_success: true,
+        });
+        app
+    }
+
+    #[test]
+    fn destroyed_helper_window_keeps_route_of_main_window() {
+        let mut app = app_with_pending_route(10, 1);
+        app.handle_app_window_event(AppWindowEvent::WindowDestroyed {
+            pid: Some(1),
+            hwnd: 11,
+        });
+        assert_eq!(app.pending_app_routes.len(), 1);
+    }
+
+    #[test]
+    fn destroyed_main_window_drops_its_route() {
+        let mut app = app_with_pending_route(10, 1);
+        app.handle_app_window_event(AppWindowEvent::WindowDestroyed {
+            pid: None,
+            hwnd: 10,
+        });
+        assert!(app.pending_app_routes.is_empty());
+    }
+
+    #[test]
+    fn process_is_routed_again_after_its_main_window_is_gone() {
+        let mut app = BgwmApp::new(Config::default());
+        app.routed_processes.insert(1);
+        app.routed_main_hwnd.insert(1, 10);
+        app.handle_app_window_event(AppWindowEvent::WindowDestroyed {
+            pid: None,
+            hwnd: 10,
+        });
+        assert!(app.routed_processes.is_empty());
+        assert!(app.routed_main_hwnd.is_empty());
+    }
 }

@@ -1665,6 +1665,18 @@ fn persist_settings_window_size(size: egui::Vec2) {
     }
 }
 
+/// Without its own identity, the taskbar ignores the window icon and uses the one Explorer
+/// cached for the executable, which can be blank after an update replaces the file.
+fn use_own_taskbar_identity() {
+    use windows::core::w;
+    use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+    // SAFETY: the string is a static, null-terminated literal.
+    if let Err(e) = unsafe { SetCurrentProcessExplicitAppUserModelID(w!("BGWM.Settings")) } {
+        tracing::warn!("failed to set the taskbar identity: {e}");
+    }
+}
+
 /// Runs the settings UI in its own process (separate winit EventLoop).
 pub fn run_standalone() -> Result<(), eframe::Error> {
     tracing_subscriber::fmt()
@@ -1678,6 +1690,8 @@ pub fn run_standalone() -> Result<(), eframe::Error> {
         focus_settings_window();
         return Ok(());
     }
+
+    use_own_taskbar_identity();
 
     let config = crate::config::load().map_err(|e| {
         eframe::Error::AppCreation(Box::new(std::io::Error::new(
