@@ -11,7 +11,7 @@ A fast, Windows-only desktop utility written in **Rust** for virtual desktop (wo
 - **Settings: hotkeys** — Detects how many desktops exist and lets you assign switch/move hotkeys per workspace.
 - **Settings: app rules** — Map executables to workspaces (e.g. `chrome.exe` → Workspace 1). When the app’s main window opens, it is moved there and that desktop is activated.
 - **Move window hotkeys** — Send the focused window to a workspace and switch to it (default: `Win+Shift+1..9`).
-- **Move windows from anywhere** — Hold `Win` and drag a window by any part of it (**Settings > General**, off by default).
+- **Move windows from anywhere** — Hold `Win` and drag a window by any part of it. With the right button it is resized (**Settings > General**, off by default).
 - **Tiled workspaces** — Windows share the screen automatically in a Fibonacci layout. Choose per workspace whether they float instead (**Settings > Tiling**). For programs you choose, only the first window of each process is tiled. The space around and between windows is configurable.
 - **Active window** — Optional border with your color and width, and optional activation of the window that the mouse enters (**Settings > General**).
 - **No workspace pop-up** (optional) — Hides the Windows 11 pop-up with the workspace name on each switch.

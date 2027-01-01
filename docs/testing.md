@@ -17,6 +17,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Pressing **Win alone** still opens the Start menu.
 - [ ] Set **Settings > Hotkeys > Start menu** to `Win+Space` and save: it opens and closes the Start menu, Win alone does nothing, and other combos such as `Win+E` still work. Empty it: Win alone opens the menu again.
 - [ ] Turn on **Settings > General > Moving windows**: hold Win and drag a window by its content. It moves, the program gets no click, and the Start menu stays closed. Tiles swap and divide as with the title bar, Esc undoes it, and a maximized window is restored under the mouse. Without Win, and with it off, clicks are normal. Nothing happens in full screen.
+- [ ] Same with the **right button**: the right and bottom edges follow the mouse, the others stay, and no context menu opens. Neighbors of a tile follow. Esc undoes it, and a maximized window is no longer maximized. Without Win the right button is normal.
 - [ ] Unregistered combos (e.g. `Win+E` if not configured) keep default OS behavior.
 - [ ] `Win+Shift+N` moves the focused window to workspace N and activates it.
 - [ ] Two windows on workspace 1, both open before BGWM: focus the older one, switch to 4 and back; the older one is active. Same with one opened after BGWM.

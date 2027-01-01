@@ -149,7 +149,7 @@ pub struct Config {
     /// When enabled, BGWM checks GitHub for newer releases on launch.
     #[serde(default = "default_auto_update")]
     pub auto_update: bool,
-    /// Dragging a window from anywhere while Win is held moves it.
+    /// Dragging a window from anywhere while Win is held moves it, or resizes it with the right button.
     #[serde(default)]
     pub drag_with_win: bool,
     #[serde(default)]

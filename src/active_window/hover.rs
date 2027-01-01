@@ -10,6 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WindowFromPoint, GA_ROOT, GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE,
 };
 
+use crate::hotkeys::is_any_dragged;
 use crate::virtual_desktop;
 use crate::window_tracking::{is_dialog, is_full_screen, is_main_window, window_class};
 
@@ -51,7 +52,7 @@ impl Hover {
         };
         self.position = position;
         let window = window_at(position);
-        if is_button_down() {
+        if is_button_down() || is_any_dragged() {
             // Something is being dragged or selected.
             self.entered.reset(window);
         } else if self.entered.step(window) {

@@ -327,7 +327,7 @@ impl SettingsApp {
         section_card(ui, "Moving windows", "", |ui| {
             ui.checkbox(
                 &mut self.config.drag_with_win,
-                "Hold Win and drag a window from anywhere to move it",
+                "Hold Win and drag a window from anywhere: left button moves it, right button resizes it",
             );
             ui.label(
                 RichText::new("Not for windows in full screen. Esc puts the window back.")
