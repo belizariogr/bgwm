@@ -1,15 +1,15 @@
 //! Windows calls used by the tiler.
 
-use windows::Win32::Foundation::{BOOL, E_ACCESSDENIED, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{BOOL, E_ACCESSDENIED, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, GetWindowRect, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed,
-    SetWindowPos, ShowWindow, GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
-    SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_THICKFRAME,
+    GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsHungAppWindow, IsIconic, IsWindowVisible,
+    IsZoomed, SetWindowPos, ShowWindow, GWL_STYLE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+    SWP_NOOWNERZORDER, SWP_NOZORDER, SW_SHOWNOACTIVATE, WS_THICKFRAME,
 };
 
 use super::layout::Rect;
@@ -35,6 +35,13 @@ pub fn is_resizable(hwnd: isize) -> bool {
     // SAFETY: a window that is gone has style 0.
     let style = unsafe { GetWindowLongPtrW(handle(hwnd), GWL_STYLE) } as u32;
     style & WS_THICKFRAME.0 != 0
+}
+
+pub fn cursor() -> Option<(i32, i32)> {
+    let mut point = POINT::default();
+    // SAFETY: valid out pointer.
+    unsafe { GetCursorPos(&mut point) }.ok()?;
+    Some((point.x, point.y))
 }
 
 pub fn is_shown(hwnd: isize) -> bool {

@@ -13,7 +13,7 @@ use crate::config::{matches_executable, TilingSpacing};
 use crate::virtual_desktop;
 use crate::window_tracking::{enumerate_main_windows, is_window_valid, MainWindowInfo};
 use first_windows::FirstWindows;
-use layout::{fibonacci, resize, Rect};
+use layout::{fibonacci, is_move, resize, Rect};
 
 /// Some programs restore their last position, maximized or not, shortly after opening. A
 /// window maximized later was maximized by the user and is left alone.
@@ -40,6 +40,11 @@ struct Drag {
     /// As it was before the drag. Everything is computed from here, so Esc undoes it.
     bounds: Rect,
     shares: Vec<f64>,
+    /// Once moved it is never a resize, even if Windows then snaps the window to another size.
+    moved: bool,
+    /// Where the window and the mouse were at the last step. Only the steps count: the mouse may go
+    /// on after the release, and Windows takes it back after a move with the keyboard.
+    last: (Rect, Option<(i32, i32)>),
 }
 
 #[derive(Debug, Default)]
@@ -149,18 +154,30 @@ impl Tiler {
                 .get(&(workspace, area))
                 .cloned()
                 .unwrap_or_default(),
+            moved: false,
+            last: (bounds, None),
         });
     }
 
     /// The other windows follow the one that is being resized.
     pub fn dragged(&mut self) {
-        let Some(drag) = &self.drag else {
+        let Some(drag) = &mut self.drag else {
             return;
         };
         let Some(index) = drag.windows.iter().position(|hwnd| *hwnd == drag.hwnd) else {
             return;
         };
         let Some(bounds) = window::visible_bounds(drag.hwnd) else {
+            return;
+        };
+        drag.moved |= is_move(drag.bounds, bounds);
+        if drag.last.0 != bounds {
+            drag.last = (bounds, window::cursor());
+        }
+        if drag.moved {
+            return;
+        }
+        let Some(drag) = &self.drag else {
             return;
         };
         // Windows opened or closed meanwhile change what each edge means.
@@ -198,10 +215,51 @@ impl Tiler {
         }
     }
 
-    /// The window goes to its exact place the next time the windows are arranged.
+    /// A window moved onto another swaps places with it. Otherwise it goes back to its place the
+    /// next time the windows are arranged.
     pub fn drag_ended(&mut self) {
         self.dragged();
-        self.drag = None;
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        let (bounds, cursor) = drag.last;
+        // Esc puts the window back, and maximizing it is not a drop.
+        if drag.moved && bounds != drag.bounds && !window::is_maximized(drag.hwnd) {
+            if let Some(cursor) = cursor {
+                self.drop_window(&drag, cursor);
+            }
+        }
+    }
+
+    fn drop_window(&mut self, drag: &Drag, cursor: (i32, i32)) {
+        let Some(tiles) = self.workspaces.get(&drag.workspace) else {
+            return;
+        };
+        let target = tiles.iter().find_map(|tile| {
+            let bounds = window::visible_bounds(tile.hwnd)?;
+            (tile.hwnd != drag.hwnd
+                && window::is_shown(tile.hwnd)
+                && !is_enlarged_by_user(tile)
+                && bounds.contains(cursor))
+            .then_some((tile.hwnd, bounds))
+        });
+        let Some((other, bounds)) = target else {
+            return;
+        };
+        let index = drag.windows.iter().position(|hwnd| *hwnd == drag.hwnd);
+        let old_place = index.and_then(|index| {
+            self.tiles(drag.workspace, drag.area, drag.windows.len())
+                .get(index)
+                .copied()
+        });
+        // Where a window is decides its monitor, so both must be there before arranging.
+        window::place(drag.hwnd, bounds);
+        if let Some(old_place) = old_place {
+            window::place(other, old_place);
+        }
+        if let Some(tiles) = self.workspaces.get_mut(&drag.workspace) {
+            swap(tiles, drag.hwnd, other);
+        }
     }
 
     /// Whether a monitor or the taskbar changed since the last call.
@@ -340,6 +398,13 @@ fn belongs_to_current_workspace(hwnd: isize, just_appeared: bool) -> bool {
         && !virtual_desktop::is_on_all_workspaces(hwnd)
 }
 
+fn swap(tiles: &mut [Tile], one: isize, other: isize) {
+    let position = |hwnd| tiles.iter().position(|tile| tile.hwnd == hwnd);
+    if let (Some(one), Some(other)) = (position(one), position(other)) {
+        tiles.swap(one, other);
+    }
+}
+
 /// Windows that stay keep their order, and new ones go last.
 fn update(tiles: &mut Vec<Tile>, stays: impl Fn(isize) -> bool, open: &[isize]) {
     tiles.retain(|tile| stays(tile.hwnd));
@@ -401,6 +466,16 @@ mod tests {
         // 1 is minimized: it is not among the open ones, but still belongs here.
         update(&mut tiles, |hwnd| hwnd != 2, &[3]);
         assert_eq!(order(&tiles), [1, 3]);
+    }
+
+    #[test]
+    fn swapping_changes_only_those_two() {
+        let mut tiles = Vec::new();
+        update(&mut tiles, |_| true, &[1, 2, 3]);
+        swap(&mut tiles, 1, 3);
+        assert_eq!(order(&tiles), [3, 2, 1]);
+        swap(&mut tiles, 1, 9);
+        assert_eq!(order(&tiles), [3, 2, 1]);
     }
 
     #[test]

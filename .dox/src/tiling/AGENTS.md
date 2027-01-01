@@ -41,6 +41,11 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - **Closing a window forgets the last split, so the next window opens in the middle** (user). Hiding
   in the tray counts as closing, minimizing does not. The other splits keep their shares.
 - **Neighbors follow at most every 15 ms**, or slow programs would fall behind the mouse.
+- **Dropping a window onto another swaps the two** (user), chosen by the mouse position, as the window
+  itself may cover several. Sizes belong to the places, so each takes the size of the other.
+  It happens on release: the others do not move during the drag.
+- **Moving changes two opposite edges, and resizing never does.** That tells them apart, as Windows
+  sends the same events for both.
 - **New windows go last.** When a workspace is tiled for the first time, the last used goes first.
 - **Minimized, maximized and full screen windows keep their place in the order.** The space of a
   minimized one is shared by the others. A maximized or full screen one is left alone until restored.

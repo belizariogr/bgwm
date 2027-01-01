@@ -60,7 +60,9 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Two tiles side by side: drag the edge between them, from either one. The other follows during the drag, and the sizes stay after switching workspaces or minimizing and restoring.
 - [ ] Three tiles: same with the edge between the two stacked ones, and with a corner. Esc during the drag undoes it.
 - [ ] Resize two tiles, close one and open it again: the split is back in the middle. Same with a program that closes to the tray.
-- [ ] Drag an edge next to the border of the screen, or move a tile by its title: it returns to its place when released.
+- [ ] Drag an edge next to the border of the screen: it returns to its place when released.
+- [ ] Drag a tile by its title and release it with the mouse over another one: they swap places and take each other's size. Released over its own place or a gap, or with Esc, it goes back.
+- [ ] With two monitors, drop a tile on one of the other monitor: they swap. On an empty monitor, it stays there.
 - [ ] Change both values of **Spacing** and save: the open windows move at once, with the same space on every side and between windows. With 0 they touch each other and the edges.
 - [ ] With spacing, open a new window: it appears in its place without a jump.
 - [ ] Dialogs (e.g. Save as, file properties) and the BGWM settings window are not tiled.

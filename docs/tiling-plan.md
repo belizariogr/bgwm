@@ -16,8 +16,9 @@ a release.
 
 ## State
 
-Steps 1 and 2 are done; step 1 is in `main` and approved by the user. Step 1: floating or tiled per
+Steps 1 to 3 are done; step 1 is in `main` and approved by the user. Step 1: floating or tiled per
 workspace, Fibonacci layout, windows placed before they are visible. Step 2: outer and inner spacing.
+Then resizing and swapping with the mouse.
 
 | To change | Look at |
 |---|---|
@@ -36,7 +37,7 @@ user rejected that flicker.
 
 "Required" comes from the user. "Suggested" is open: decide, and record it in DOX.
 
-### Step 3: hotkey list, and floating or tiled per window
+### Step 4: hotkey list, and floating or tiled per window
 
 - Required: a list of window hotkeys that come with defaults and can be changed. Steps 5 and 7 add to
   it. The first one switches the focused window between floating and tiled.
@@ -46,7 +47,14 @@ user rejected that flicker.
   over the "Tile only the first window" list (`first_windows.rs`).
 - The parser has no `+`, `-` or other punctuation keys yet (`token_to_vk` in `src/hotkeys/parser.rs`).
 
-### Step 4: floating windows in front
+### Step 5: move with hotkeys
+
+- Required: hotkeys that move the focused window to another place in the layout.
+- Suggested: one per direction, swapping with the nearest tile on that side of the same monitor
+  (`swap` in `src/tiling/mod.rs`). Keep the search for
+  the neighbor pure, in `layout.rs`.
+
+### Step 6: floating windows in front
 
 - Required: in a tiled workspace, floating windows always stay in front of tiled ones, even without the
   focus.
@@ -55,19 +63,6 @@ user rejected that flicker.
   happens while another window is in full screen.
 - `focus.rs` restores the focus to the first window in the stacking order, so check switching between
   workspaces with a topmost window.
-
-### Step 5: move with hotkeys
-
-- Required: hotkeys that move the focused window to another place in the layout.
-- Suggested: one per direction, swapping with the nearest tile on that side of the same monitor. Keep
-  the search for the neighbor pure, in `layout.rs`.
-
-### Step 6: move with the mouse
-
-- Required: dragging a window onto another swaps the two.
-- Suggested: on `EVENT_SYSTEM_MOVESIZEEND`, find the tile under the cursor. Today moving a window
-  ends with it back in its place. `layout::resize` already tells a resize, which must not swap, and
-  `Tiler::drag_ended` is where the swap belongs.
 
 ### Step 7: resize with hotkeys
 

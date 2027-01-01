@@ -11,6 +11,10 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub fn contains(&self, (x, y): (i32, i32)) -> bool {
+        (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
+    }
+
     fn shrink(self, margin: u32) -> Self {
         let shortest = (self.right - self.left).min(self.bottom - self.top);
         let margin = fitting(margin, shortest);
@@ -62,8 +66,13 @@ fn is_side_by_side(index: usize) -> bool {
     index % 2 == 0
 }
 
-/// Changes the shares after the user moved edges of window `index` from `from` to `to`. Returns
-/// false if the window was moved instead of resized.
+/// Resizing never changes two opposite edges, and moving always does.
+pub fn is_move(from: Rect, to: Rect) -> bool {
+    (from.left != to.left && from.right != to.right)
+        || (from.top != to.top && from.bottom != to.bottom)
+}
+
+/// Changes the shares after the user resized window `index` from `from` to `to`.
 pub fn resize(
     area: Rect,
     count: usize,
@@ -71,12 +80,9 @@ pub fn resize(
     shares: &mut Vec<f64>,
     index: usize,
     (from, to): (Rect, Rect),
-) -> bool {
+) {
     let horizontal = (from.left != to.left, from.right != to.right);
     let vertical = (from.top != to.top, from.bottom != to.bottom);
-    if horizontal == (true, true) || vertical == (true, true) {
-        return false;
-    }
     for (side_by_side, moved) in [(true, horizontal), (false, vertical)] {
         if moved == (false, false) {
             continue;
@@ -107,7 +113,6 @@ pub fn resize(
             shares[changed] = share.clamp(SMALLEST_SHARE, 1.0 - SMALLEST_SHARE);
         }
     }
-    true
 }
 
 /// Fibonacci layout: every new window takes a part of the last one. The first split is side by
@@ -154,14 +159,7 @@ mod tests {
         let mut to = from;
         change(&mut to);
         let mut shares = Vec::new();
-        assert!(resize(
-            SCREEN,
-            count,
-            SPACING,
-            &mut shares,
-            index,
-            (from, to)
-        ));
+        resize(SCREEN, count, SPACING, &mut shares, index, (from, to));
         fibonacci(SCREEN, count, SPACING, &shares)
     }
 
@@ -225,9 +223,9 @@ mod tests {
     #[test]
     fn moving_a_window_is_not_resizing() {
         let (from, to) = (rect(0, 0, 800, 800), rect(50, 0, 850, 800));
-        let mut shares = Vec::new();
-        assert!(!resize(SCREEN, 2, SPACING, &mut shares, 0, (from, to)));
-        assert!(shares.is_empty());
+        assert!(is_move(from, to));
+        assert!(!is_move(from, Rect { right: 850, ..from }));
+        assert!(!is_move(from, from));
     }
 
     #[test]
