@@ -77,6 +77,7 @@ const ERROR: Color32 = Color32::from_rgb(248, 113, 113);
 enum SettingsTab {
     General,
     Hotkeys,
+    KeyRemaps,
     Tiling,
     AppRules,
 }
@@ -170,8 +171,8 @@ impl eframe::App for SettingsApp {
                                 SettingsTab::Hotkeys => {
                                     self.draw_hotkeys_tab(ui);
                                     self.draw_window_hotkeys(ui);
-                                    self.draw_key_remaps(ui);
                                 }
+                                SettingsTab::KeyRemaps => self.draw_key_remaps(ui),
                                 SettingsTab::Tiling => {
                                     self.draw_tiling_tab(ui);
                                     self.draw_tiling_spacing(ui);
@@ -245,7 +246,9 @@ impl SettingsApp {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), |ui| {
                                 let show_hotkey_help = matches!(
                                     self.active_tab,
-                                    SettingsTab::Hotkeys | SettingsTab::AppRules
+                                    SettingsTab::Hotkeys
+                                        | SettingsTab::KeyRemaps
+                                        | SettingsTab::AppRules
                                 );
                                 if show_hotkey_help {
                                     hotkey_help_popup(ui);
@@ -281,6 +284,12 @@ impl SettingsApp {
         ui.horizontal(|ui| {
             tab_button(ui, &mut self.active_tab, SettingsTab::General, "General");
             tab_button(ui, &mut self.active_tab, SettingsTab::Hotkeys, "Hotkeys");
+            tab_button(
+                ui,
+                &mut self.active_tab,
+                SettingsTab::KeyRemaps,
+                "Key remaps",
+            );
             tab_button(ui, &mut self.active_tab, SettingsTab::Tiling, "Tiling");
             tab_button(ui, &mut self.active_tab, SettingsTab::AppRules, "App rules");
         });

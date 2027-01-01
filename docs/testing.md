@@ -15,7 +15,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 
 - [ ] `Win+2` switches to workspace 2 without opening the Start menu.
 - [ ] Pressing **Win alone** still opens the Start menu.
-- [ ] In **Settings > Hotkeys > Key remaps** map `Win` to `Win+Space`: `Win+Space` opens and closes the Start menu, Win alone does nothing, and `Win+E` still works. Remove it: Win alone opens the menu again.
+- [ ] In **Settings > Key remaps** map `Win` to `Win+Space`: `Win+Space` opens and closes the Start menu, Win alone does nothing, and `Win+E` still works. Remove it: Win alone opens the menu again.
 - [ ] Map `Win+H` and `Ctrl+P` to nothing: they do nothing anywhere. `A` to nothing is refused.
 - [ ] Map `Backspace` to `F8` and `F8` to `Backspace`: held, `F8` erases repeatedly. Swap two letters, also with Shift held. `CapsLock` to `Escape` alone is refused, as no key would be Escape.
 - [ ] Map `Ctrl+C` to `Alt+Q` and `Alt+F4` to `Ctrl+Q`, and press the new ones: no menu opens, and no modifier stays pressed afterwards.
