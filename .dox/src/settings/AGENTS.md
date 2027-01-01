@@ -25,6 +25,9 @@ The `egui` window, in its own process, where the user configures BGWM.
 - **Own taskbar identity**, so that Windows does not show a stale icon after an update.
 - **Windows asks for administrator permission once per choice**, not at every save.
 
+- **The program picker offers the file name for tiling and the full path for app rules.** Store apps,
+  such as WhatsApp, live in a folder that changes with every update.
+
 ## Work Guidance
 
 - Build sections with `section_card` and rows with the grid helpers, so that tabs look alike.

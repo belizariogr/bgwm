@@ -43,6 +43,14 @@ pub fn is_shown(hwnd: isize) -> bool {
         && !unsafe { IsIconic(handle(hwnd)) }.as_bool()
 }
 
+/// In pixels, or 0 if the window is gone.
+pub fn size(hwnd: isize) -> i64 {
+    let mut r = RECT::default();
+    // SAFETY: valid out pointer, left as it is if the call fails.
+    let _ = unsafe { GetWindowRect(handle(hwnd), &mut r) };
+    i64::from(r.right - r.left) * i64::from(r.bottom - r.top)
+}
+
 pub fn is_maximized(hwnd: isize) -> bool {
     // SAFETY: no preconditions.
     unsafe { IsZoomed(handle(hwnd)) }.as_bool()

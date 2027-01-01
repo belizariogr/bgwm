@@ -50,7 +50,8 @@ user rejected that flicker.
   it. The first one switches the focused window between floating and tiled.
 - Suggested: one config map from action to hotkey, included in the duplicate check of
   `Config::validate`. Old config files must still load: a new default must not clash with a hotkey the
-  user already has. Keep the choice per window in `Tiler`, until the window closes.
+  user already has. Keep the choice per window in `Tiler`, until the window closes. It wins
+  over the "Tile only the first window" list (`first_windows.rs`).
 - The parser has no `+`, `-` or other punctuation keys yet (`token_to_vk` in `src/hotkeys/parser.rs`).
 
 ### Step 4: floating windows in front

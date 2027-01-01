@@ -86,6 +86,13 @@ enum ExecutablePickerAction {
     SelectedExecutable(String),
 }
 
+/// Field that the window picker fills.
+#[derive(Debug, Clone, Copy)]
+enum PickerTarget {
+    AppRule(usize),
+    FirstWindowOnly(usize),
+}
+
 pub struct SettingsApp {
     config: Config,
     /// Last startup choice for which Windows was asked for permission.
@@ -97,7 +104,7 @@ pub struct SettingsApp {
     unavailable_hotkeys: Vec<String>,
     unavailable_hotkeys_read_at: std::time::Instant,
     last_window_size: egui::Vec2,
-    window_picker_rule: Option<usize>,
+    window_picker_target: Option<PickerTarget>,
     window_picker_generation: u64,
     window_picker_use_full_path: bool,
     pickable_windows: Vec<executable_picker::PickableWindow>,
@@ -122,7 +129,7 @@ impl SettingsApp {
             unavailable_hotkeys: crate::config::load_unavailable_hotkeys(),
             unavailable_hotkeys_read_at: std::time::Instant::now(),
             last_window_size,
-            window_picker_rule: None,
+            window_picker_target: None,
             window_picker_generation: 0,
             window_picker_use_full_path: true,
             pickable_windows: Vec::new(),
@@ -160,7 +167,10 @@ impl eframe::App for SettingsApp {
                             .show(ui, |ui| match self.active_tab {
                                 SettingsTab::General => self.draw_general_tab(ui),
                                 SettingsTab::Hotkeys => self.draw_hotkeys_tab(ui),
-                                SettingsTab::Tiling => self.draw_tiling_tab(ui),
+                                SettingsTab::Tiling => {
+                                    self.draw_tiling_tab(ui);
+                                    self.draw_first_window_only(ui);
+                                }
                                 SettingsTab::AppRules => self.draw_app_rules_tab(ui),
                             });
                     });
@@ -573,6 +583,62 @@ impl SettingsApp {
         );
     }
 
+    fn draw_first_window_only(&mut self, ui: &mut egui::Ui) {
+        let mut add_clicked = false;
+        let mut remove_idx = None;
+        let mut picker_action = None;
+        section_card_with_action(
+            ui,
+            "Tile only the first window",
+            "Other windows of the same process float, such as the small one for a WhatsApp call.",
+            |ui| {
+                add_clicked = secondary_button(ui, "+ Add program").clicked();
+            },
+            |ui| {
+                if self.config.first_window_only.is_empty() {
+                    ui.label(
+                        RichText::new("No programs yet: all windows are tiled.").color(TEXT_MUTED),
+                    );
+                }
+                for (idx, executable) in self.config.first_window_only.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        let spacing = ui.spacing().item_spacing.x;
+                        let buttons = 2.0 * (APP_RULE_DELETE_BUTTON_SIZE + spacing);
+                        let width = ui.available_width() - buttons - APP_RULE_DELETE_TRAILING_PAD;
+                        app_rule_centered_cell(ui, width, |ui| {
+                            ui.add_sized(
+                                [ui.available_width(), APP_RULE_FIELD_HEIGHT],
+                                egui::TextEdit::singleline(executable).hint_text("e.g. app.exe"),
+                            );
+                        });
+                        let size = Vec2::splat(APP_RULE_DELETE_BUTTON_SIZE);
+                        if let Some(action) = executable_picker_button(ui, idx, size) {
+                            picker_action = Some((idx, action));
+                        }
+                        let remove =
+                            egui::Button::new(RichText::new("\u{1F5D1}").size(16.0).color(ERROR))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::new(1.0_f32, BORDER))
+                                .min_size(size);
+                        if ui.add(remove).on_hover_text("Remove program").clicked() {
+                            remove_idx = Some(idx);
+                        }
+                    });
+                }
+            },
+        );
+
+        if let Some((idx, action)) = picker_action {
+            self.run_picker_action(PickerTarget::FirstWindowOnly(idx), action);
+        }
+        if let Some(idx) = remove_idx {
+            self.config.first_window_only.remove(idx);
+        }
+        if add_clicked {
+            self.config.first_window_only.push(String::new());
+        }
+    }
+
     fn draw_app_rules_tab(&mut self, ui: &mut egui::Ui) {
         let mut add_clicked = false;
         section_card_with_action(
@@ -727,22 +793,7 @@ impl SettingsApp {
                         });
 
                     for (idx, action) in picker_actions {
-                        match action {
-                            ExecutablePickerAction::OpenWindowList => {
-                                self.pickable_windows = executable_picker::list_pickable_windows();
-                                let exe = self.config.app_rules[idx].executable.trim();
-                                self.window_picker_use_full_path =
-                                    exe.is_empty() || is_executable_full_path(exe);
-                                self.window_picker_rule = Some(idx);
-                                self.window_picker_generation = unique_window_picker_generation()
-                                    .unwrap_or_else(|| {
-                                        self.window_picker_generation.wrapping_add(1)
-                                    });
-                            }
-                            ExecutablePickerAction::SelectedExecutable(exe) => {
-                                self.config.app_rules[idx].executable = exe;
-                            }
-                        }
+                        self.run_picker_action(PickerTarget::AppRule(idx), action);
                     }
 
                     if let Some(idx) = remove_idx {
@@ -761,8 +812,42 @@ impl SettingsApp {
         }
     }
 
+    /// `None` if the row was removed meanwhile.
+    fn picker_field(&mut self, target: PickerTarget) -> Option<&mut String> {
+        match target {
+            PickerTarget::AppRule(idx) => self
+                .config
+                .app_rules
+                .get_mut(idx)
+                .map(|rule| &mut rule.executable),
+            PickerTarget::FirstWindowOnly(idx) => self.config.first_window_only.get_mut(idx),
+        }
+    }
+
+    fn run_picker_action(&mut self, target: PickerTarget, action: ExecutablePickerAction) {
+        let Some(field) = self.picker_field(target) else {
+            return;
+        };
+        match action {
+            ExecutablePickerAction::OpenWindowList => {
+                let exe = field.trim();
+                // The folder of Store apps changes with every update, so tiling prefers names.
+                self.window_picker_use_full_path = if exe.is_empty() {
+                    matches!(target, PickerTarget::AppRule(_))
+                } else {
+                    is_executable_full_path(exe)
+                };
+                self.pickable_windows = executable_picker::list_pickable_windows();
+                self.window_picker_target = Some(target);
+                self.window_picker_generation = unique_window_picker_generation()
+                    .unwrap_or_else(|| self.window_picker_generation.wrapping_add(1));
+            }
+            ExecutablePickerAction::SelectedExecutable(exe) => *field = exe,
+        }
+    }
+
     fn draw_window_picker(&mut self, ctx: &egui::Context) {
-        let Some(rule_idx) = self.window_picker_rule else {
+        let Some(target) = self.window_picker_target else {
             return;
         };
 
@@ -847,10 +932,12 @@ impl SettingsApp {
             });
 
         if let Some(exe) = selected_executable {
-            self.config.app_rules[rule_idx].executable = exe;
-            self.window_picker_rule = None;
+            if let Some(field) = self.picker_field(target) {
+                *field = exe;
+            }
+            self.window_picker_target = None;
         } else if cancel || !open {
-            self.window_picker_rule = None;
+            self.window_picker_target = None;
         }
     }
 

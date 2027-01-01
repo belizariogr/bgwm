@@ -205,7 +205,7 @@ impl BgwmApp {
         self.start_desktop_listener();
         self.organize_existing_windows_at_startup();
         self.start_window_watcher();
-        self.schedule_tiling();
+        self.apply_tiling_settings();
         self.last_config_mtime = settings::config_mtime();
         self.apply_popup_setting();
         self.sync_startup_registration();
@@ -390,13 +390,22 @@ impl BgwmApp {
         config.workspace_layout(workspace) == WorkspaceLayout::Tiled
     }
 
+    fn apply_tiling_settings(&mut self) {
+        let config = self.config.lock().expect("config poisoned");
+        self.tiler.set_first_window_only(&config.first_window_only);
+        drop(config);
+        self.schedule_tiling();
+    }
+
     /// Places a window before it is visible, if it will stay in this workspace.
     fn prepare_window(&self, hwnd: isize) {
         if !self.is_tiled(self.current_workspace) {
             return;
         }
-        let Some(executable) = process_id_for_hwnd(hwnd).and_then(full_process_image_path_for_pid)
-        else {
+        let Some(pid) = process_id_for_hwnd(hwnd) else {
+            return;
+        };
+        let Some(executable) = full_process_image_path_for_pid(pid) else {
             return;
         };
         let leaves = self
@@ -414,7 +423,7 @@ impl BgwmApp {
             return;
         }
         match virtual_desktop::current_workspace_id() {
-            Ok(workspace) => self.tiler.prepare(workspace, hwnd),
+            Ok(workspace) => self.tiler.prepare(workspace, hwnd, pid),
             Err(e) => debug!("cannot prepare a window: {e}"),
         }
     }
@@ -702,7 +711,9 @@ impl BgwmApp {
                 });
             }
             AppWindowEvent::MainWindowShown { hwnd, executable } => {
-                self.tiler.window_appeared(hwnd);
+                if let Some(pid) = process_id_for_hwnd(hwnd) {
+                    self.tiler.window_appeared(hwnd, pid, &executable);
+                }
                 self.schedule_tiling_now();
                 self.focus_launched_window(hwnd, &executable);
                 let Some(pid) = process_id_for_hwnd(hwnd) else {
@@ -856,7 +867,7 @@ impl BgwmApp {
                 self.reload_hotkeys();
                 self.refresh_tray_icon();
                 self.apply_popup_setting();
-                self.schedule_tiling();
+                self.apply_tiling_settings();
                 if let Err(e) = crate::startup::apply(&startup) {
                     warn!("startup registration sync failed: {e}");
                 }

@@ -9,6 +9,7 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 
 - `layout.rs`: where each window goes. Pure arithmetic.
 - `mod.rs` (`Tiler`): which windows are tiled and in which order.
+- `first_windows.rs`: programs of which only the first window of each process is tiled. Pure bookkeeping.
 - `window.rs`: the Windows calls that inspect and move windows.
 - Does not own: which workspaces are tiled (`src/config/`), when to arrange (`src/app.rs`), window
   events (`src/window_tracking/`).
@@ -44,6 +45,13 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   never appear.
 - **Other changes are arranged 30 ms after the last event, and everything is checked again 250 ms
   later.** Switching sends many events, and some programs move their window right after showing it.
+- **For programs chosen by the user, only the first window of each process is tiled** (user: a
+  WhatsApp call opens a small window that must not take a tile). Another process of the same program
+  has a first window of its own (user). A list of programs instead of a setting per workspace,
+  as browsers and Explorer need all their windows tiled. It applies to every tiled workspace.
+- **The first window stays the first while minimized, hidden in the tray or on another workspace**,
+  and later ones float until closed, even if the first closes before. Windows already open when BGWM
+  starts have no known order, so the largest counts as the first.
 - **A window with a pending app rule waits**, so it is not tiled in a workspace it is about to leave.
 - **Windows that run as administrator float if BGWM does not run as one.** Windows refuses to move
   them, and a tile for them would be a hole. Starting BGWM with Windows solves it.
@@ -57,7 +65,8 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   neighbor.
 - Known limit: `Win+Left/Right` moves a tile without an event of its own, so it returns to its place
   only at the next change.
-
+- Known limit: if the main window of a listed program is hidden or minimized when BGWM starts, it is
+  not known yet, and the next window counts as the first.
 - Known limit: a program that is busy until its window appears (e.g. Notepad) obeys a few
   milliseconds late, and one that opens maximized is restored after appearing.
 

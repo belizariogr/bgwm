@@ -1,5 +1,6 @@
 //! Arranges the windows of a tiled workspace so that they share the screen.
 
+mod first_windows;
 mod layout;
 mod window;
 
@@ -10,7 +11,8 @@ use tracing::debug;
 
 use crate::config::matches_executable;
 use crate::virtual_desktop;
-use crate::window_tracking::{enumerate_main_windows, is_window_valid};
+use crate::window_tracking::{enumerate_main_windows, is_window_valid, MainWindowInfo};
+use first_windows::FirstWindows;
 use layout::{fibonacci, Rect};
 
 /// Some programs restore their last position, maximized or not, shortly after opening. A
@@ -33,6 +35,7 @@ pub struct Tiler {
     workspaces: HashMap<u128, Vec<Tile>>,
     /// Windows that Windows does not let BGWM move.
     refused: HashSet<isize>,
+    first_windows: FirstWindows,
     /// When each window appeared. Only recent ones.
     appeared: HashMap<isize, Instant>,
     work_areas: Vec<Rect>,
@@ -50,11 +53,33 @@ impl Tiler {
     pub fn forget_window(&mut self, hwnd: isize) -> bool {
         self.refused.remove(&hwnd);
         self.appeared.remove(&hwnd);
+        self.first_windows.remove(hwnd);
         let tracked = self.tracks(hwnd);
         for tiles in self.workspaces.values_mut() {
             tiles.retain(|tile| tile.hwnd != hwnd);
         }
         tracked
+    }
+
+    /// Programs of which only the first window of each process is tiled.
+    pub fn set_first_window_only(&mut self, programs: &[String]) {
+        if self.first_windows.set_programs(programs) {
+            self.find_first_windows(&enumerate_main_windows());
+        }
+    }
+
+    /// Nothing tells which of the windows already open came first, so the largest of each
+    /// process counts as the first.
+    fn find_first_windows(&mut self, open: &[MainWindowInfo]) {
+        let mut open: Vec<_> = open
+            .iter()
+            .filter(|info| window::is_resizable(info.hwnd))
+            .collect();
+        open.sort_by_key(|info| std::cmp::Reverse(window::size(info.hwnd)));
+        for info in open {
+            self.first_windows
+                .add(info.hwnd, info.pid, &info.executable_path);
+        }
     }
 
     /// For a workspace that is no longer tiled. Its windows stay where they are.
@@ -72,8 +97,9 @@ impl Tiler {
 
     /// Puts a window that is not visible yet where it will go, so that it does not jump there
     /// after appearing. The others only make room once it appears, as it may never do.
-    pub fn prepare(&self, workspace: u128, hwnd: isize) {
+    pub fn prepare(&self, workspace: u128, hwnd: isize, pid: u32) {
         if self.tracks(hwnd)
+            || self.first_windows.next_floats(pid)
             || self.refused.contains(&hwnd)
             || !window::is_resizable(hwnd)
             || window::is_maximized(hwnd)
@@ -97,21 +123,32 @@ impl Tiler {
         }
     }
 
-    pub fn window_appeared(&mut self, hwnd: isize) {
+    /// Call for every main window, also in floating workspaces.
+    pub fn window_appeared(&mut self, hwnd: isize, pid: u32, executable: &str) {
         self.appeared.insert(hwnd, Instant::now());
+        // Splash screens have a fixed size and must not count as the first window.
+        if window::is_resizable(hwnd) {
+            self.first_windows.add(hwnd, pid, executable);
+        }
     }
 
     /// Puts the windows of the current workspace, which is `workspace`, in their places.
     pub fn arrange(&mut self, workspace: u128) {
         self.appeared
             .retain(|_, since| since.elapsed() < UNKNOWN_WORKSPACE_TIME);
-        let appeared = &self.appeared;
-        let belongs = |hwnd| belongs_to_current_workspace(hwnd, appeared.contains_key(&hwnd));
+        let open = enumerate_main_windows();
+        self.find_first_windows(&open);
+
+        let (appeared, first_windows) = (&self.appeared, &self.first_windows);
+        let belongs = |hwnd| {
+            !first_windows.is_later(hwnd)
+                && belongs_to_current_workspace(hwnd, appeared.contains_key(&hwnd))
+        };
         let tiles = self.workspaces.entry(workspace).or_default();
         update(
             tiles,
             |hwnd| is_window_valid(hwnd) && belongs(hwnd),
-            &tileable_windows(&self.refused, belongs),
+            &tileable_windows(open, &self.refused, belongs),
         );
 
         loop {
@@ -170,10 +207,13 @@ fn update(tiles: &mut Vec<Tile>, stays: impl Fn(isize) -> bool, open: &[isize]) 
     }
 }
 
-/// Windows of the current workspace that can have a tile, the last used first.
-fn tileable_windows(refused: &HashSet<isize>, belongs: impl Fn(isize) -> bool) -> Vec<isize> {
-    enumerate_main_windows()
-        .into_iter()
+/// Those of the open windows that can have a tile now, in the same order.
+fn tileable_windows(
+    open: Vec<MainWindowInfo>,
+    refused: &HashSet<isize>,
+    belongs: impl Fn(isize) -> bool,
+) -> Vec<isize> {
+    open.into_iter()
         .filter(|info| {
             !refused.contains(&info.hwnd)
                 && window::is_resizable(info.hwnd)

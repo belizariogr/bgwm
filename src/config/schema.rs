@@ -81,6 +81,10 @@ pub struct Config {
     /// 1-based workspace index → layout. Missing means floating.
     #[serde(default)]
     pub workspace_layouts: HashMap<String, WorkspaceLayout>,
+    /// Executables (see `matches_executable`) of which only the first window of
+    /// each process is tiled.
+    #[serde(default)]
+    pub first_window_only: Vec<String>,
     pub app_rules: Vec<AppRule>,
     #[serde(default)]
     pub settings_window: SettingsWindow,
@@ -112,6 +116,7 @@ impl Default for Config {
             move_hotkeys,
             workspace_icons: HashMap::new(),
             workspace_layouts: HashMap::new(),
+            first_window_only: Vec::new(),
             app_rules: Vec::new(),
             settings_window: SettingsWindow::default(),
             startup: StartupSettings::default(),
@@ -209,6 +214,16 @@ impl Config {
                 )));
             }
             seen.push(hotkey);
+        }
+
+        if self
+            .first_window_only
+            .iter()
+            .any(|exe| exe.trim().is_empty())
+        {
+            return Err(ConfigError::Validation(
+                "choose the executable of each tiling exception".into(),
+            ));
         }
 
         for ws in self
@@ -470,6 +485,17 @@ mod tests {
         loaded.validate().unwrap();
         assert_eq!(loaded.workspace_layout(1), WorkspaceLayout::Floating);
         assert_eq!(loaded.workspace_layout(2), WorkspaceLayout::Tiled);
+    }
+
+    #[test]
+    fn first_window_only_round_trip_and_validation() {
+        let mut config = Config::default();
+        config.first_window_only.push("chat.exe".into());
+        config.validate().unwrap();
+        let json = serde_json::to_string(&config).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
+        config.first_window_only.push(" ".into());
+        assert!(config.validate().is_err());
     }
 
     #[test]
