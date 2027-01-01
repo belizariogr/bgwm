@@ -39,7 +39,6 @@ struct Drag {
     monitor: isize,
     /// As it was before the drag. Everything is computed from here, so Esc undoes it.
     bounds: Rect,
-    grabbed: (i32, i32),
     /// Layouts of the workspace before the drag, by monitor.
     layouts: HashMap<isize, Layout>,
     /// Once moved it is never a resize, even if Windows then snaps the window to another size.
@@ -80,29 +79,19 @@ struct Slot {
 impl Slot {
     /// What the user asks for with the mouse over this slot. `split` is the direction of the split
     /// between its window and the dragged one, or None if they are on different monitors.
-    /// `grabbed` is where the mouse was when the drag started.
-    fn goal(
-        &self,
-        dragged: isize,
-        split: Option<Direction>,
-        grabbed: (i32, i32),
-        cursor: (i32, i32),
-    ) -> Goal {
+    fn goal(&self, dragged: isize, split: Option<Direction>, cursor: (i32, i32)) -> Goal {
         if self.hwnd == dragged {
             return Goal::Stay;
         }
+        // Only one quarter of the height divides, so that it is never by accident.
         let place = self.place;
+        let quarter = (place.bottom - place.top) / 4;
         let (divides, first) = match split {
-            // Titles are at the top, so going straight to the side stays in the first quarter.
-            Some(Direction::SideBySide) => {
-                let quarter = (place.bottom - place.top) / 4;
-                (cursor.1 > place.top + quarter, false)
-            }
-            // A title can be held anywhere along the width, so only the movement counts.
-            Some(Direction::Stacked) => {
-                let moved = cursor.0 - grabbed.0;
-                (moved.abs() > (place.right - place.left) / 4, moved < 0)
-            }
+            Some(Direction::SideBySide) => (cursor.1 >= place.bottom - quarter, false),
+            Some(Direction::Stacked) => (
+                cursor.1 < place.top + quarter,
+                cursor.0 < place.left + (place.right - place.left) / 2,
+            ),
             None => (false, false),
         };
         match split {
@@ -266,7 +255,7 @@ impl Tiler {
         let Some(own) = slots.iter().find(|slot| slot.hwnd == hwnd) else {
             return;
         };
-        let (Some(bounds), Some(grabbed)) = (window::visible_bounds(hwnd), window::cursor()) else {
+        let Some(bounds) = window::visible_bounds(hwnd) else {
             return;
         };
         self.drag = Some(Drag {
@@ -274,7 +263,6 @@ impl Tiler {
             workspace,
             monitor: own.monitor,
             bounds,
-            grabbed,
             layouts: self
                 .monitors(workspace)
                 .map(|(monitor, layout)| (monitor, layout.clone()))
@@ -367,7 +355,7 @@ impl Tiler {
             let layout = drag.layouts.get(&drag.monitor)?;
             layout.direction_between(drag.hwnd, slot.hwnd, &screen)
         });
-        slot.goal(drag.hwnd, split, drag.grabbed, cursor)
+        slot.goal(drag.hwnd, split, cursor)
     }
 
     /// Where the dragged window goes when released.
@@ -594,7 +582,7 @@ mod tests {
     }
 
     #[test]
-    fn swaps_unless_the_mouse_goes_a_quarter_into_the_block() {
+    fn swaps_unless_the_mouse_is_in_the_quarter_that_divides() {
         let slot = Slot {
             hwnd: 1,
             monitor: 1,
@@ -613,21 +601,20 @@ mod tests {
         };
         // Next to each other: only the height counts.
         for x in [10, 790] {
-            let goal = |y| slot.goal(2, Some(side_by_side), (1200, 10), (x, y));
+            let goal = |y| slot.goal(2, Some(side_by_side), (x, y));
             assert_eq!(goal(10), Goal::Swap(1));
+            assert_eq!(goal(299), Goal::Swap(1));
+            assert_eq!(goal(300), divide(stacked, false));
+        }
+        // One above the other: the highest quarter divides, and the side decides the order.
+        for (x, first) in [(390, true), (410, false)] {
+            let goal = |y| slot.goal(2, Some(stacked), (x, y));
+            assert_eq!(goal(390), Goal::Swap(1));
             assert_eq!(goal(100), Goal::Swap(1));
-            assert_eq!(goal(101), divide(stacked, false));
+            assert_eq!(goal(99), divide(side_by_side, first));
         }
-        // One above the other: only the movement to the side counts.
-        for y in [10, 390] {
-            let goal = |grabbed, x| slot.goal(2, Some(stacked), (grabbed, 410), (x, y));
-            assert_eq!(goal(700, 700), Goal::Swap(1));
-            assert_eq!(goal(400, 600), Goal::Swap(1));
-            assert_eq!(goal(400, 601), divide(side_by_side, false));
-            assert_eq!(goal(400, 199), divide(side_by_side, true));
-        }
-        assert_eq!(slot.goal(2, None, (0, 0), (790, 390)), Goal::Swap(1));
-        assert_eq!(slot.goal(1, None, (0, 0), (790, 390)), Goal::Stay);
+        assert_eq!(slot.goal(2, None, (790, 390)), Goal::Swap(1));
+        assert_eq!(slot.goal(1, None, (790, 390)), Goal::Stay);
     }
 
     #[test]
