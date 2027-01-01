@@ -1,0 +1,63 @@
+# src/tiling/ — Tiled workspaces
+
+## Purpose
+
+Arranges the windows of a tiled workspace so that they share the screen. The steps still to come are
+in the roadmap of the root `AGENTS.md`, Phase 8.
+
+## Ownership
+
+- `layout.rs`: where each window goes. Pure arithmetic.
+- `mod.rs` (`Tiler`): which windows are tiled and in which order.
+- `window.rs`: the Windows calls that inspect and move windows.
+- Does not own: which workspaces are tiled (`src/config/`), when to arrange (`src/app.rs`), window
+  events (`src/window_tracking/`).
+
+## Local Contracts
+
+- Only the current workspace is arranged, each monitor on its own. The others are arranged when the
+  user gets there.
+- `arrange` can run at any time: windows already in place are not touched.
+- Windows are never activated, and their stacking order does not change.
+- Tiled: main windows that can be resized. Everything else floats: fixed size dialogs, windows shown
+  on every workspace, the BGWM settings window, and windows that Windows does not let BGWM move.
+
+## Decisions
+
+- **Each workspace is floating or tiled, and floating is the default** (user). Without configuration
+  nothing changes.
+- **Fibonacci layout** (user): the first window takes the screen, the second the right half, the
+  third the lower half of that column, and so on. It always continues towards the bottom right corner
+  instead of turning in a spiral, so existing windows are only halved and never change sides.
+- **New windows go last.** When a workspace is tiled for the first time, the last used goes first.
+- **Minimized, maximized and full screen windows keep their place in the order.** The space of a
+  minimized one is shared by the others. A maximized or full screen one is left alone until restored.
+- **A window that is maximized when it opens is restored**, or it would never be tiled. For the first
+  second that also covers programs that maximize themselves late.
+- **The order belongs to the desktop's identifier, not its number**, so that moving or removing
+  workspaces does not mix it up. It is not saved to disk, as window handles do not outlive a session.
+- **Arranged 30 ms after the last event, and checked again 250 ms later.** Opening and switching
+  send many events, and some programs move their window right after showing it.
+- **A window with a pending app rule waits**, so it is not tiled in a workspace it is about to leave.
+- **Windows that run as administrator float if BGWM does not run as one.** Windows refuses to move
+  them, and a tile for them would be a hole. Starting BGWM with Windows solves it.
+- **The invisible resize border is measured per window**, as it differs between programs. Ignoring it
+  leaves gaps.
+- **Turning a workspace back to floating leaves the windows where they are.**
+
+## Work Guidance
+
+- Known limit: programs may refuse to become smaller than their minimum size and then cover a
+  neighbor.
+- Known limit: `Win+Left/Right` moves a tile without an event of its own, so it returns to its place
+  only at the next change.
+
+## Verification
+
+- `cargo test tiling`
+- `cargo test --lib places_a_real -- --ignored` shows a window for a moment.
+- `docs/testing.md`, Tiling.
+
+## Child DOX Index
+
+_(none)_

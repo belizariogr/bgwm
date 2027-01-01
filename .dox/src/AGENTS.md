@@ -17,7 +17,7 @@ settings window, which is the same executable started with `--settings`.
   channel or a callback and never call each other's side effects.
 - All window and workspace changes happen on the main thread. Hook callbacks only send events.
 - `UserEvent` wakes the `winit` loop at once. `poll_background` also runs every 200 ms, for what
-  Windows does not notify (theme, config file, tray retry).
+  Windows does not notify (theme, config file, tray retry, monitors and taskbar).
 - Command line: `--settings`, `--release-hotkeys` (uninstaller), `--install-admin-task`,
   `--remove-admin-task`, `--from-admin-task`. Changing one means changing `installer/` too.
 - Workspaces are 1-based everywhere outside `virtual_desktop`.
@@ -36,6 +36,8 @@ settings window, which is the same executable started with `--settings`.
   switching unless the window has the focus.
 - **Destroyed windows are tracked one by one.** Programs destroy helper windows while starting,
   which must not cancel the route of the main window.
+- **Moving a window to its workspace is tried 5 times within about half a second.** Right after it
+  appears, Windows may not know the window yet.
 - **A switch is repeated within 400 ms if Windows undoes it** (`keep_last_switch`): with two quick
   switches, Windows may still be activating a window of the first workspace.
 - **Programs are started through Explorer when BGWM is elevated**, so they do not inherit
@@ -61,6 +63,7 @@ settings window, which is the same executable started with `--settings`.
 | `src/hotkeys/` | [`.dox/src/hotkeys/AGENTS.md`](hotkeys/AGENTS.md) | Keyboard hook, registration, Win key |
 | `src/virtual_desktop/` | [`.dox/src/virtual_desktop/AGENTS.md`](virtual_desktop/AGENTS.md) | Workspaces, focus, pop-up blocker |
 | `src/window_tracking/` | [`.dox/src/window_tracking/AGENTS.md`](window_tracking/AGENTS.md) | What a main window is, window events |
+| `src/tiling/` | [`.dox/src/tiling/AGENTS.md`](tiling/AGENTS.md) | Layout of tiled workspaces |
 | `src/tray/` | [`.dox/src/tray/AGENTS.md`](tray/AGENTS.md) | Tray icon and menu |
 | `src/settings/` | [`.dox/src/settings/AGENTS.md`](settings/AGENTS.md) | Settings window |
 | `src/startup/` | [`.dox/src/startup/AGENTS.md`](startup/AGENTS.md) | Start with Windows, administrator task |

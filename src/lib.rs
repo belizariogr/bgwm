@@ -10,6 +10,7 @@ mod process_job;
 pub mod settings;
 mod single_instance;
 pub mod startup;
+mod tiling;
 mod tray;
 mod updater;
 

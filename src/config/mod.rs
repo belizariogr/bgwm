@@ -2,7 +2,7 @@ mod schema;
 
 pub use schema::{
     is_executable_full_path, matches_executable, AppRule, Config, ConfigError, SettingsWindow,
-    StartupSettings,
+    StartupSettings, WorkspaceLayout,
 };
 
 use std::fs;

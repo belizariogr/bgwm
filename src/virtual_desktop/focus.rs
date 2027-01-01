@@ -123,7 +123,7 @@ fn is_focus_candidate(hwnd: HWND) -> bool {
 /// Returns true when the window is on-screen and not hidden by DWM cloaking.
 /// Suspended UWP apps (e.g. Windows Settings with no UI open) keep a top-level
 /// HWND that still reports `IsWindowVisible == true` while cloaked.
-fn is_window_user_visible(hwnd: HWND) -> bool {
+pub fn is_window_user_visible(hwnd: HWND) -> bool {
     unsafe {
         if hwnd.0.is_null() || !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
             return false;

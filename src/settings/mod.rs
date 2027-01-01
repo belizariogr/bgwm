@@ -3,7 +3,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eframe::egui;
 use eframe::egui::{Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 
-use crate::config::{is_executable_full_path, AppRule, Config, ConfigError, SettingsWindow};
+use crate::config::{
+    is_executable_full_path, AppRule, Config, ConfigError, SettingsWindow, WorkspaceLayout,
+};
 use crate::hotkeys::hotkey_help_sections;
 use crate::process_job::ChildProcessJob;
 use crate::virtual_desktop::{self, WORKSPACE_INDEX_BASE};
@@ -74,6 +76,7 @@ const ERROR: Color32 = Color32::from_rgb(248, 113, 113);
 enum SettingsTab {
     General,
     Hotkeys,
+    Tiling,
     AppRules,
 }
 
@@ -157,6 +160,7 @@ impl eframe::App for SettingsApp {
                             .show(ui, |ui| match self.active_tab {
                                 SettingsTab::General => self.draw_general_tab(ui),
                                 SettingsTab::Hotkeys => self.draw_hotkeys_tab(ui),
+                                SettingsTab::Tiling => self.draw_tiling_tab(ui),
                                 SettingsTab::AppRules => self.draw_app_rules_tab(ui),
                             });
                     });
@@ -261,6 +265,7 @@ impl SettingsApp {
         ui.horizontal(|ui| {
             tab_button(ui, &mut self.active_tab, SettingsTab::General, "General");
             tab_button(ui, &mut self.active_tab, SettingsTab::Hotkeys, "Hotkeys");
+            tab_button(ui, &mut self.active_tab, SettingsTab::Tiling, "Tiling");
             tab_button(ui, &mut self.active_tab, SettingsTab::AppRules, "App rules");
         });
     }
@@ -530,6 +535,42 @@ impl SettingsApp {
                 }
             }
         }
+    }
+
+    fn draw_tiling_tab(&mut self, ui: &mut egui::Ui) {
+        section_card(
+            ui,
+            "Workspace layout",
+            "Tiled workspaces share the screen between their windows. In floating ones you place them.",
+            |ui| {
+                egui::Grid::new("workspace_layouts_grid")
+                    .num_columns(2)
+                    .min_col_width(HOTKEY_WORKSPACE_WIDTH)
+                    .min_row_height(GRID_ROW_HEIGHT)
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for ws in
+                            WORKSPACE_INDEX_BASE..=self.workspace_count.max(WORKSPACE_INDEX_BASE)
+                        {
+                            ui.label(
+                                RichText::new(format!("Workspace {ws}")).color(Color32::WHITE),
+                            );
+                            let mut layout = self.config.workspace_layout(ws);
+                            ui.horizontal(|ui| {
+                                for (value, label) in [
+                                    (WorkspaceLayout::Floating, "Floating"),
+                                    (WorkspaceLayout::Tiled, "Tiled"),
+                                ] {
+                                    if ui.radio_value(&mut layout, value, label).changed() {
+                                        self.config.workspace_layouts.insert(ws.to_string(), value);
+                                    }
+                                }
+                            });
+                            ui.end_row();
+                        }
+                    });
+            },
+        );
     }
 
     fn draw_app_rules_tab(&mut self, ui: &mut egui::Ui) {

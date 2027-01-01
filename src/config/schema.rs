@@ -56,6 +56,17 @@ pub struct AppRule {
     pub launch_hotkey: String,
 }
 
+/// How the windows of a workspace are placed.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceLayout {
+    /// Where the user and the programs put them.
+    #[default]
+    Floating,
+    /// Arranged by BGWM so that they share the screen.
+    Tiled,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Config {
     pub version: u32,
@@ -67,6 +78,9 @@ pub struct Config {
     /// Missing/empty means the workspace number is rendered instead.
     #[serde(default)]
     pub workspace_icons: HashMap<String, String>,
+    /// 1-based workspace index → layout. Missing means floating.
+    #[serde(default)]
+    pub workspace_layouts: HashMap<String, WorkspaceLayout>,
     pub app_rules: Vec<AppRule>,
     #[serde(default)]
     pub settings_window: SettingsWindow,
@@ -97,6 +111,7 @@ impl Default for Config {
             switch_hotkeys,
             move_hotkeys,
             workspace_icons: HashMap::new(),
+            workspace_layouts: HashMap::new(),
             app_rules: Vec::new(),
             settings_window: SettingsWindow::default(),
             startup: StartupSettings::default(),
@@ -196,7 +211,11 @@ impl Config {
             seen.push(hotkey);
         }
 
-        for ws in self.workspace_icons.keys() {
+        for ws in self
+            .workspace_icons
+            .keys()
+            .chain(self.workspace_layouts.keys())
+        {
             validate_workspace_key(ws)?;
         }
 
@@ -255,6 +274,13 @@ impl Config {
             .get(&workspace.to_string())
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
+    }
+
+    pub fn workspace_layout(&self, workspace: u32) -> WorkspaceLayout {
+        self.workspace_layouts
+            .get(&workspace.to_string())
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn launch_bindings(&self) -> Result<Vec<(String, Hotkey)>, ConfigError> {
@@ -428,6 +454,30 @@ mod tests {
         let config: Config = serde_json::from_str(&json).unwrap();
         assert_eq!(config.settings_window, SettingsWindow::default());
         assert_eq!(config.startup, StartupSettings::default());
+        assert_eq!(config.workspace_layout(1), WorkspaceLayout::Floating);
         config.validate().unwrap();
+    }
+
+    #[test]
+    fn workspace_layout_round_trip() {
+        let mut config = Config::default();
+        config
+            .workspace_layouts
+            .insert("2".into(), WorkspaceLayout::Tiled);
+        let json = serde_json::to_string(&config).unwrap();
+        assert!(json.contains(r#""workspace_layouts":{"2":"tiled"}"#));
+        let loaded: Config = serde_json::from_str(&json).unwrap();
+        loaded.validate().unwrap();
+        assert_eq!(loaded.workspace_layout(1), WorkspaceLayout::Floating);
+        assert_eq!(loaded.workspace_layout(2), WorkspaceLayout::Tiled);
+    }
+
+    #[test]
+    fn workspace_layout_needs_a_valid_workspace() {
+        let mut config = Config::default();
+        config
+            .workspace_layouts
+            .insert("0".into(), WorkspaceLayout::Tiled);
+        assert!(config.validate().is_err());
     }
 }

@@ -12,6 +12,7 @@ The `egui` window, in its own process, where the user configures BGWM.
 
 ## Local Contracts
 
+- Tabs: General, Hotkeys, Tiling, App rules.
 - Changes take effect with **Save & Apply**, which writes `config.json`. Adding and removing
   workspaces is immediate.
 - UI text is in English. Workspaces are shown 1-based.

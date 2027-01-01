@@ -48,6 +48,22 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Still works after signing in again and after Explorer restarts.
 - [ ] Explorer ended with exit code `0xC0000005`: the option turns itself off.
 
+## Tiling (Settings > Tiling)
+
+- [ ] Set a workspace to **Tiled** and save: its windows are arranged at once; other workspaces do not change.
+- [ ] Open windows one by one: the 1st takes the screen, the 2nd the right half, the 3rd the lower half of that column, the 4th the right half of that.
+- [ ] No gaps or overlaps between windows, nor with the taskbar, also with the display scaled (e.g. 150%).
+- [ ] Close or minimize a window: the others take its space. Restore it: it returns to the same place.
+- [ ] Open a program that starts maximized: it is tiled.
+- [ ] Maximize a tile, open another window, restore the first: it returns to its place. Same with full screen (F11).
+- [ ] Drag or resize a tile with the mouse: it returns to its place when released.
+- [ ] Dialogs (e.g. Save as, file properties) and the BGWM settings window are not tiled.
+- [ ] Move a window there with `Win+Shift+N`: it goes last, and the workspace it left is arranged on return.
+- [ ] An app rule to a tiled workspace: the window is tiled there and never in the workspace it opened in.
+- [ ] Two monitors: each has its own layout; a window dragged to the other one joins that layout.
+- [ ] Change the resolution or move the taskbar: the windows are arranged again.
+- [ ] Set it back to **Floating**: windows stay where they are and can be moved freely.
+
 ## App rules
 
 - [ ] Add a rule (e.g. `notepad.exe` → workspace 2).

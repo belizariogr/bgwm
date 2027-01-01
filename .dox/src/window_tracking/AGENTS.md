@@ -24,6 +24,11 @@ windows that appear and go away.
 - **Destroyed windows are reported whether main or not**, because a destroyed window can no longer
   be inspected.
 
+- **Each event wakes the main loop, except destroyed windows.** Those are too frequent, as child
+  windows count, and a shown window is hidden first, which does wake it.
+- **Maximizing and restoring are found through location changes**, as they have no event of their
+  own. Location changes come in large numbers, so the callback only compares one flag.
+
 ## Work Guidance
 
 - Windows sends the same events for carets, scroll bars and child windows. Check the object id
@@ -31,7 +36,9 @@ windows that appear and go away.
 
 ## Verification
 
-- `cargo test window_tracking`; `docs/testing.md`, App rules.
+- `cargo test window_tracking`
+- `cargo test --lib reports_a_real -- --ignored` shows a window for a moment.
+- `docs/testing.md`, App rules.
 
 ## Child DOX Index
 

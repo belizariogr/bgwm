@@ -6,6 +6,8 @@ use winvd::{DesktopEvent, DesktopEventThread};
 mod focus;
 pub mod switch_popup;
 
+pub(crate) use focus::is_window_user_visible;
+
 pub const WORKSPACE_INDEX_BASE: u32 = 1;
 pub const MAX_WORKSPACES: u32 = 15;
 
@@ -36,6 +38,11 @@ pub fn workspace_count() -> Result<u32, VirtualDesktopError> {
 pub fn current_workspace_index() -> Result<u32, VirtualDesktopError> {
     let desktop = winvd::get_current_desktop()?;
     Ok(desktop.get_index()? + WORKSPACE_INDEX_BASE)
+}
+
+/// Identifies the workspace even after others are moved or removed.
+pub fn current_workspace_id() -> Result<u128, VirtualDesktopError> {
+    Ok(winvd::get_current_desktop()?.get_id()?.to_u128())
 }
 
 pub fn switch_to_workspace(index: u32) -> Result<(), VirtualDesktopError> {
@@ -98,6 +105,16 @@ pub fn window_workspace_index(hwnd: isize) -> Result<u32, VirtualDesktopError> {
     let hwnd = HWND(hwnd as *mut _);
     let desktop = winvd::get_desktop_by_window(hwnd)?;
     Ok(desktop.get_index()? + WORKSPACE_INDEX_BASE)
+}
+
+pub fn is_on_current_workspace(hwnd: isize) -> bool {
+    winvd::is_window_on_current_desktop(HWND(hwnd as *mut _)).unwrap_or(false)
+}
+
+/// Whether the user chose to show the window, or all of its program, on every workspace.
+pub fn is_on_all_workspaces(hwnd: isize) -> bool {
+    let hwnd = HWND(hwnd as *mut _);
+    winvd::is_pinned_window(hwnd).unwrap_or(false) || winvd::is_pinned_app(hwnd).unwrap_or(false)
 }
 
 pub fn move_focused_window_to_workspace(index: u32) -> Result<isize, VirtualDesktopError> {

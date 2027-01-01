@@ -4,16 +4,18 @@ use std::time::{Duration, Instant, SystemTime};
 use tracing::{debug, error, info, warn};
 use tray_icon::menu::MenuEvent;
 use tray_icon::TrayIconEvent;
+use windows::Win32::Foundation::HWND;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent as WinitWindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::WindowId;
 use winvd::DesktopEvent;
 
-use crate::config::{self, matches_executable, Config};
+use crate::config::{self, matches_executable, Config, WorkspaceLayout};
 use crate::hotkeys::{HotkeyAction, HotkeyBindings, HotkeyEngine, HotkeyEvent};
 use crate::process_job::ChildProcessJob;
 use crate::settings;
+use crate::tiling::Tiler;
 use crate::tray::{
     is_add_workspace_menu, is_exit_menu, is_remove_workspace_menu, is_settings_menu,
     menu_workspace_from_id, TrayController,
@@ -22,14 +24,16 @@ use crate::virtual_desktop::switch_popup::SwitchPopupBlocker;
 use crate::virtual_desktop::{self, WORKSPACE_INDEX_BASE};
 use crate::window_tracking::{
     enumerate_main_windows, existing_main_window_pids, find_main_window_for_executable,
-    is_process_elevated, is_window_valid, process_has_main_window, process_id_for_hwnd,
-    AppWindowEvent, WindowWatcher,
+    is_main_window, is_process_elevated, is_window_valid, process_has_main_window,
+    process_id_for_hwnd, AppWindowEvent, WindowWatcher,
 };
 
-const ROUTE_RETRY_DELAYS: [Duration; 3] = [
+const ROUTE_RETRY_DELAYS: [Duration; 5] = [
     Duration::ZERO,
     Duration::from_millis(50),
     Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(200),
 ];
 const TRAY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 /// How long a switch is protected from being undone by Windows (see `keep_last_switch`).
@@ -37,6 +41,10 @@ const SWITCH_GUARD: Duration = Duration::from_millis(400);
 /// How long the first window of a program opened by hotkey may take to appear and still be focused.
 const LAUNCH_FOCUS_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKGROUND_POLL_INTERVAL: Duration = Duration::from_millis(200);
+/// Opening a window or switching sends many events, and the layout waits for the last one.
+const TILING_DELAY: Duration = Duration::from_millis(30);
+/// The layout is checked again after this long, as programs may move their window after showing it.
+const TILING_CHECK_DELAY: Duration = Duration::from_millis(250);
 
 #[derive(Debug)]
 struct PendingAppRoute {
@@ -71,6 +79,8 @@ pub enum UserEvent {
     Menu(MenuEvent),
     Desktop(DesktopEvent),
     Hotkey(HotkeyAction),
+    /// The window watcher has events to read.
+    WindowsChanged,
     /// An update was downloaded; exit so the installer can replace the binary.
     QuitForUpdate,
 }
@@ -109,6 +119,9 @@ pub struct BgwmApp {
     last_switch: Option<HotkeySwitch>,
     pending_launch_focus: Option<PendingLaunchFocus>,
     popup_blocker: Option<SwitchPopupBlocker>,
+    tiler: Tiler,
+    tiling_due: Option<Instant>,
+    tiling_check_pending: bool,
 }
 
 impl BgwmApp {
@@ -137,6 +150,9 @@ impl BgwmApp {
             last_switch: None,
             pending_launch_focus: None,
             popup_blocker: None,
+            tiler: Tiler::default(),
+            tiling_due: None,
+            tiling_check_pending: false,
         }
     }
 
@@ -188,7 +204,8 @@ impl BgwmApp {
         self.start_hotkeys();
         self.start_desktop_listener();
         self.organize_existing_windows_at_startup();
-        self.window_watcher = Some(WindowWatcher::start());
+        self.start_window_watcher();
+        self.schedule_tiling();
         self.last_config_mtime = settings::config_mtime();
         self.apply_popup_setting();
         self.sync_startup_registration();
@@ -355,6 +372,58 @@ impl BgwmApp {
         self.pending_launch_focus = None;
         if virtual_desktop::foreground_hwnd() != Some(hwnd) {
             self.show_window(hwnd);
+        }
+    }
+
+    fn start_window_watcher(&mut self) {
+        let Some(proxy) = self.proxy.clone() else {
+            error!("event loop proxy not set before window watcher init");
+            return;
+        };
+        self.window_watcher = Some(WindowWatcher::start(move || {
+            let _ = proxy.send_event(UserEvent::WindowsChanged);
+        }));
+    }
+
+    fn is_tiled(&self, workspace: u32) -> bool {
+        let config = self.config.lock().expect("config poisoned");
+        config.workspace_layout(workspace) == WorkspaceLayout::Tiled
+    }
+
+    fn schedule_tiling(&mut self) {
+        self.tiling_due = Some(Instant::now() + TILING_DELAY);
+        self.tiling_check_pending = true;
+    }
+
+    fn poll_tiling(&mut self) {
+        // Windows only tells this to programs with a window of their own.
+        if self.is_tiled(self.current_workspace) && self.tiler.work_areas_changed() {
+            self.schedule_tiling();
+        }
+        // A new window may be about to leave this workspace.
+        if self.tiling_due.is_none_or(|due| due > Instant::now())
+            || !self.pending_app_routes.is_empty()
+        {
+            return;
+        }
+        self.tiling_due = std::mem::take(&mut self.tiling_check_pending)
+            .then(|| Instant::now() + TILING_CHECK_DELAY);
+
+        let current = virtual_desktop::current_workspace_index()
+            .and_then(|index| Ok((index, virtual_desktop::current_workspace_id()?)));
+        match current {
+            Ok((index, id)) if self.is_tiled(index) => self.tiler.arrange(id),
+            Ok((_, id)) => self.tiler.forget_workspace(id),
+            Err(e) => warn!("failed to arrange windows: {e}"),
+        }
+    }
+
+    /// When the event loop must run again even if nothing happens.
+    fn next_wake(&self) -> Instant {
+        let poll = Instant::now() + BACKGROUND_POLL_INTERVAL;
+        match self.tiling_due {
+            Some(due) if self.pending_app_routes.is_empty() => due.min(poll),
+            _ => poll,
         }
     }
 
@@ -530,6 +599,12 @@ impl BgwmApp {
     }
 
     fn handle_desktop_event(&mut self, event: DesktopEvent) {
+        if matches!(
+            event,
+            DesktopEvent::DesktopChanged { .. } | DesktopEvent::WindowChanged(_)
+        ) {
+            self.schedule_tiling();
+        }
         if matches!(event, DesktopEvent::DesktopChanged { .. }) {
             self.keep_last_switch();
             let focus = self
@@ -561,7 +636,15 @@ impl BgwmApp {
 
     fn handle_app_window_event(&mut self, event: AppWindowEvent) {
         match event {
+            AppWindowEvent::WindowChanged { hwnd } => {
+                if self.tiler.tracks(hwnd) || is_main_window(HWND(hwnd as *mut _)) {
+                    self.schedule_tiling();
+                }
+            }
             AppWindowEvent::WindowDestroyed { pid, hwnd } => {
+                if self.tiler.forget_window(hwnd) {
+                    self.schedule_tiling();
+                }
                 // Programs destroy helper windows while starting: only this window counts,
                 // not the others of the same process.
                 self.pending_app_routes.retain(|route| route.hwnd != hwnd);
@@ -580,6 +663,7 @@ impl BgwmApp {
                 });
             }
             AppWindowEvent::MainWindowShown { hwnd, executable } => {
+                self.schedule_tiling();
                 self.focus_launched_window(hwnd, &executable);
                 let Some(pid) = process_id_for_hwnd(hwnd) else {
                     return;
@@ -732,6 +816,7 @@ impl BgwmApp {
                 self.reload_hotkeys();
                 self.refresh_tray_icon();
                 self.apply_popup_setting();
+                self.schedule_tiling();
                 if let Err(e) = crate::startup::apply(&startup) {
                     warn!("startup registration sync failed: {e}");
                 }
@@ -820,6 +905,7 @@ impl BgwmApp {
         }
 
         self.poll_pending_app_routes();
+        self.poll_tiling();
         self.poll_theme_change();
         self.poll_popup_blocker();
         if self.tray_retry_at.is_some_and(|due| due <= Instant::now()) {
@@ -865,9 +951,7 @@ impl ApplicationHandler<UserEvent> for BgwmApp {
             event_loop.exit();
             return;
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(
-            Instant::now() + BACKGROUND_POLL_INTERVAL,
-        ));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_wake()));
     }
 
     fn new_events(&mut self, _event_loop: &ActiveEventLoop, cause: winit::event::StartCause) {
@@ -881,6 +965,8 @@ impl ApplicationHandler<UserEvent> for BgwmApp {
         match event {
             UserEvent::Hotkey(action) => self.handle_hotkey(action),
             UserEvent::Tray(_event) => {}
+            // `about_to_wait` reads the events.
+            UserEvent::WindowsChanged => {}
             UserEvent::Menu(menu_event) => {
                 let id = menu_event.id;
                 if is_exit_menu(&id) {
