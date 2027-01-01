@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use crossbeam_channel::{Receiver, Sender};
@@ -29,8 +30,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::hook::{KeyboardHook, OnAction, MASK_ID, MASK_KEY, WM_WINDOWS_ACTION};
 use super::registry::{HotkeyApi, KeyCombo, Registry};
+use super::window_drag::{MouseHook, OnDrag};
 use super::{explorer_keys, foreground, Hotkey, HotkeyAction, Modifiers};
-use crate::window_tracking::is_process_elevated;
+use crate::window_tracking::{is_process_elevated, AppWindowEvent};
 
 pub type HotkeyBindings = Vec<(Hotkey, HotkeyAction)>;
 
@@ -56,6 +58,7 @@ pub enum HotkeyEngineError {
 enum Command {
     Apply(HotkeyBindings),
     WindowHotkeys(bool),
+    DragWithWin(bool),
     Quit,
 }
 
@@ -70,6 +73,7 @@ impl HotkeyEngine {
     pub fn start(
         bindings: HotkeyBindings,
         on_action: impl Fn(HotkeyAction) + Send + 'static,
+        on_drag: impl Fn(AppWindowEvent) + Send + 'static,
     ) -> Result<Self, HotkeyEngineError> {
         let (commands, command_rx) = crossbeam_channel::unbounded();
         let (event_tx, events) = crossbeam_channel::unbounded();
@@ -98,10 +102,13 @@ impl HotkeyEngine {
                 foreground::start();
 
                 let on_action: OnAction = Rc::new(on_action);
+                let on_drag: OnDrag = Arc::new(Mutex::new(on_drag));
                 let mut engine = EngineThread {
                     hook: KeyboardHook::install(Rc::clone(&on_action)),
                     registry: Registry::default(),
                     events: event_tx,
+                    mouse: None,
+                    on_drag,
                     on_action,
                 };
                 engine.apply(bindings);
@@ -133,6 +140,11 @@ impl HotkeyEngine {
     /// Replaces all bindings. Does not block; the result arrives as events.
     pub fn update(&self, bindings: HotkeyBindings) {
         self.send(Command::Apply(bindings));
+    }
+
+    /// Whether dragging a window from anywhere with Win held moves it.
+    pub fn set_drag_with_win(&self, on: bool) {
+        self.send(Command::DragWithWin(on));
     }
 
     /// While off, the combos of window hotkeys go to Windows.
@@ -168,6 +180,9 @@ struct EngineThread {
     registry: Registry,
     events: Sender<HotkeyEvent>,
     on_action: OnAction,
+    /// Only while windows can be dragged with Win.
+    mouse: Option<MouseHook>,
+    on_drag: OnDrag,
 }
 
 impl EngineThread {
@@ -192,6 +207,9 @@ impl EngineThread {
                 }
                 WM_TIMER => {
                     self.hook.refresh();
+                    if let Some(mouse) = &mut self.mouse {
+                        mouse.refresh();
+                    }
                     if self.registry.claim(&mut Win32) {
                         self.report();
                     }
@@ -204,6 +222,14 @@ impl EngineThread {
                         match command {
                             Command::Apply(bindings) => newest = Some(bindings),
                             Command::WindowHotkeys(on) => self.hook.set_window_hotkeys(on),
+                            Command::DragWithWin(on) => {
+                                self.hook.set_win_drags_windows(on);
+                                if !on {
+                                    self.mouse = None;
+                                } else if self.mouse.is_none() {
+                                    self.mouse = Some(MouseHook::install(self.on_drag.clone()));
+                                }
+                            }
                             Command::Quit => return,
                         }
                     }

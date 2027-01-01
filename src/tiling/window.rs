@@ -89,6 +89,9 @@ pub fn monitor_at((x, y): (i32, i32)) -> isize {
 
 /// Whether the user is still moving or resizing it.
 pub fn is_being_dragged(hwnd: isize) -> bool {
+    if crate::hotkeys::is_dragging(hwnd) {
+        return true;
+    }
     let mut info = GUITHREADINFO {
         cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
         ..Default::default()

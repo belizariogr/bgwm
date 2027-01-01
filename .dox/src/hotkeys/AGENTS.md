@@ -12,6 +12,7 @@ working for everything else.
 - `registry.rs`: which combos to register, and `HotkeyAction`. Pure, tested with a fake Windows.
 - `commands.rs`: `WindowCommand`, the list of window hotkeys with name and default. A new one only needs
   an entry there and its action in `src/app.rs`.
+- `window_drag.rs`: mouse hook that moves a window dragged with Win held.
 - `win_key.rs`: gives Windows back what belongs to it.
 - `explorer_keys.rs`: Explorer's `DisabledHotkeys` setting.
 - `foreground.rs`: focus changes, for the hook and the log.
@@ -56,6 +57,14 @@ working for everything else.
 - **The Start menu can get its own hotkey, and then Win alone does nothing** (user). Off by default. The
   Win key is kept from Windows for that even if no other hotkey uses it. In an elevated window Win alone
   still opens it, unless BGWM is elevated too.
+
+- **Holding Win and dragging a window from anywhere moves it** (user). Off by default, and the mouse hook
+  exists only while it is on, as it sees every mouse event. The program does not get the click. Windows
+  in full screen are left alone, for games.
+- **BGWM moves the window itself, on a thread of its own.** The move of Windows needs the click that the
+  program must not get. It sends the same events as a normal drag, so tiles swap and divide as usual.
+- **A Win key that was silent for 10 seconds does not count as held** for the mouse, or a missed release
+  would turn every click into a drag.
 
 ## Work Guidance
 

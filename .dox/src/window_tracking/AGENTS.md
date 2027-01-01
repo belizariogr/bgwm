@@ -29,7 +29,8 @@ windows that appear and go away.
 - **Maximizing, full screen and restoring are found through location changes**, as they have no event of
   their own. Location changes come in large numbers, so the callback only compares flags and sizes.
 
-- **Steps of a movement are reported only between the start and the end of a drag by the user.**
+- **Steps of a movement are reported only between the start and the end of a drag by the user.** Drags
+  with the Win key send the same events from `src/hotkeys/window_drag.rs`.
 
 ## Work Guidance
 

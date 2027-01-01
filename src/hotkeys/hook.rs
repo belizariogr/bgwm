@@ -28,8 +28,8 @@ use windows::Win32::Foundation::{HINSTANCE, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT,
-    VK_RWIN,
+    VIRTUAL_KEY, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
+    VK_RSHIFT, VK_RWIN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, HHOOK,
@@ -39,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::registry::{HotkeyAction, KeyCombo};
 use super::win_key::{self, Combo, WindowsAction, OWN_INPUT};
-use super::Modifiers;
+use super::{window_drag, Modifiers};
 
 /// Unassigned key. The engine registers it with every Win/Alt combination, so the tap is
 /// consumed by us and never reaches an application.
@@ -97,6 +97,8 @@ struct Keys {
     bindings: HashMap<KeyCombo, HotkeyAction>,
     /// Window hotkeys count as not ours, so that Windows can use the same combos.
     window_hotkeys_off: bool,
+    /// Win is also needed for dragging windows with the mouse.
+    win_drags_windows: bool,
     /// Combos registered to us: Windows sends them only to our thread.
     registered: HashSet<KeyCombo>,
     /// Main keys of our combos that are down.
@@ -223,6 +225,15 @@ impl Keys {
             .any(|action| *action == HotkeyAction::OpenStartMenu)
     }
 
+    /// For a mouse click at `time`. A held key repeats, so a Win key that was silent for long was
+    /// probably released without us noticing.
+    fn is_win_held(&self, time: u32, is_down: impl Fn(VIRTUAL_KEY) -> bool) -> bool {
+        let silent = time.wrapping_sub(self.last_event) as i32;
+        is_down(VK_LWIN)
+            || is_down(VK_RWIN)
+            || (!self.win.is_empty() && silent <= UNSEEN_MODIFIER_MS as i32)
+    }
+
     /// `None` if the event must take the normal path.
     fn on_win(&mut self, vk: u16, down: bool, win_known: bool) -> Option<Decision> {
         if !down {
@@ -237,7 +248,8 @@ impl Keys {
                 Decision::Swallow
             });
         }
-        let is_needed = self.start_menu_has_hotkey()
+        let is_needed = self.win_drags_windows
+            || self.start_menu_has_hotkey()
             || self.bindings.keys().any(|(modifiers, _)| modifiers.win);
         if win_known || !is_needed {
             return None;
@@ -345,6 +357,36 @@ impl KeyboardHook {
                 state.keys.bindings = bindings;
             }
         });
+    }
+
+    pub fn set_win_drags_windows(&self, on: bool) {
+        STATE.with_borrow_mut(|state| {
+            if let Some(state) = state {
+                state.keys.win_drags_windows = on;
+            }
+        });
+    }
+
+    /// Whether Win is down, for a mouse event at `time`.
+    pub fn is_win_held(time: u32) -> bool {
+        STATE.with_borrow(|state| {
+            state
+                .as_ref()
+                .is_some_and(|state| state.keys.is_win_held(time, is_down))
+        })
+    }
+
+    /// The mouse used Win, so its release must not open the Start menu.
+    pub fn use_win() {
+        STATE.with_borrow_mut(|state| {
+            if let Some(state) = state {
+                state.keys.win_used = true;
+            }
+        });
+        // Windows opens it by itself if it knows about the key.
+        if is_down(VK_LWIN) || is_down(VK_RWIN) {
+            tap_mask_key();
+        }
     }
 
     pub fn set_window_hotkeys(&self, on: bool) {
@@ -481,6 +523,9 @@ fn handle_key(message: u32, event: &KBDLLHOOKSTRUCT) -> Outcome {
     }
     if vk == MASK_KEY.0 {
         return Outcome::NextHook;
+    }
+    if down && vk == VK_ESCAPE.0 && window_drag::cancel() {
+        return Outcome::Nobody;
     }
 
     // The borrow ends here: `SendInput` below calls this hook again.
@@ -802,6 +847,23 @@ mod tests {
                 deliver: false
             }
         );
+    }
+
+    #[test]
+    fn win_is_held_for_the_mouse_until_released_or_silent() {
+        let mut keys = Keys {
+            win_drags_windows: true,
+            ..Default::default()
+        };
+        assert!(!keys.is_win_held(0, none));
+        assert!(keys.is_win_held(0, win));
+        // Kept from Windows although no hotkey uses it.
+        assert_eq!(keys.on_key(VK_LWIN.0, true, 1_000, none), Decision::Swallow);
+        assert!(keys.is_win_held(990, none));
+        assert!(keys.is_win_held(2_000, none));
+        assert!(!keys.is_win_held(1_001 + UNSEEN_MODIFIER_MS, none));
+        keys.on_key(VK_LWIN.0, false, 2_000, none);
+        assert!(!keys.is_win_held(2_001, none));
     }
 
     #[test]

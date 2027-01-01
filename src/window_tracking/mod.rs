@@ -225,6 +225,20 @@ pub fn find_main_window_for_executable(executable: &str) -> Option<isize> {
     ctx.hwnd
 }
 
+/// A window with a title that belongs to another one.
+pub fn is_dialog(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::WS_CAPTION;
+
+    // SAFETY: a window that is gone has no owner and styles 0.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        GetWindow(hwnd, GW_OWNER).is_ok_and(|owner| !owner.is_invalid())
+            && style & WS_CAPTION.0 == WS_CAPTION.0
+            && ex_style & WS_EX_TOOLWINDOW.0 == 0
+    }
+}
+
 /// Whether it covers a whole monitor, taskbar included. The desktop itself does not count.
 pub fn is_full_screen(hwnd: HWND) -> bool {
     use windows::Win32::Foundation::RECT;

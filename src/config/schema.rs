@@ -121,6 +121,9 @@ pub struct Config {
     /// When enabled, BGWM checks GitHub for newer releases on launch.
     #[serde(default = "default_auto_update")]
     pub auto_update: bool,
+    /// Dragging a window from anywhere while Win is held moves it.
+    #[serde(default)]
+    pub drag_with_win: bool,
     /// Loads a small library into Explorer that stops the pop-up with the workspace name.
     #[serde(default)]
     pub hide_switch_popup: bool,
@@ -155,6 +158,7 @@ impl Default for Config {
             settings_window: SettingsWindow::default(),
             startup: StartupSettings::default(),
             auto_update: default_auto_update(),
+            drag_with_win: false,
             hide_switch_popup: false,
         }
     }
@@ -658,6 +662,7 @@ mod tests {
         let config: Config = serde_json::from_str(&json).unwrap();
         assert_eq!(config.settings_window, SettingsWindow::default());
         assert_eq!(config.startup, StartupSettings::default());
+        assert!(!config.drag_with_win);
         assert_eq!(config.workspace_layout(1), WorkspaceLayout::Tiled);
         config.validate().unwrap();
     }

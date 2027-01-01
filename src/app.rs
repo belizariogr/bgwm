@@ -83,6 +83,8 @@ pub enum UserEvent {
     Hotkey(HotkeyAction),
     /// The window watcher has events to read.
     WindowsChanged,
+    /// A window is being dragged with the Win key.
+    WindowDrag(AppWindowEvent),
     /// An update was downloaded; exit so the installer can replace the binary.
     QuitForUpdate,
 }
@@ -268,12 +270,28 @@ impl BgwmApp {
             return;
         };
 
-        match HotkeyEngine::start(self.hotkey_bindings(), move |action| {
-            let _ = proxy.send_event(UserEvent::Hotkey(action));
-        }) {
-            Ok(engine) => self.hotkeys = Some(engine),
+        let drag_proxy = proxy.clone();
+        let engine = HotkeyEngine::start(
+            self.hotkey_bindings(),
+            move |action| {
+                let _ = proxy.send_event(UserEvent::Hotkey(action));
+            },
+            move |event| {
+                let _ = drag_proxy.send_event(UserEvent::WindowDrag(event));
+            },
+        );
+        match engine {
+            Ok(engine) => {
+                engine.set_drag_with_win(self.drags_with_win());
+                self.hotkeys = Some(engine);
+            }
+
             Err(e) => error!("failed to start hotkey engine: {e}"),
         }
+    }
+
+    fn drags_with_win(&self) -> bool {
+        self.config.lock().expect("config poisoned").drag_with_win
     }
 
     fn update_window_hotkeys(&mut self) {
@@ -290,7 +308,10 @@ impl BgwmApp {
 
     fn reload_hotkeys(&mut self) {
         match &self.hotkeys {
-            Some(engine) => engine.update(self.hotkey_bindings()),
+            Some(engine) => {
+                engine.update(self.hotkey_bindings());
+                engine.set_drag_with_win(self.drags_with_win());
+            }
             None => self.start_hotkeys(),
         }
     }
@@ -1116,6 +1137,7 @@ impl ApplicationHandler<UserEvent> for BgwmApp {
             UserEvent::Tray(_event) => {}
             // `about_to_wait` reads the events.
             UserEvent::WindowsChanged => {}
+            UserEvent::WindowDrag(event) => self.handle_app_window_event(event),
             UserEvent::Menu(menu_event) => {
                 let id = menu_event.id;
                 if is_exit_menu(&id) {

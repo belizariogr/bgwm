@@ -3,14 +3,13 @@
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{BOOL, HANDLE, HWND, LPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetPropW, GetWindow, GetWindowLongPtrW, IsIconic, IsZoomed,
-    RemovePropW, SetPropW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST,
-    HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_CAPTION,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    EnumWindows, GetForegroundWindow, GetPropW, GetWindowLongPtrW, IsIconic, IsZoomed, RemovePropW,
+    SetPropW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST,
 };
 
 use crate::virtual_desktop;
-use crate::window_tracking::{is_full_screen, is_main_window};
+use crate::window_tracking::{is_dialog, is_full_screen, is_main_window};
 
 /// Set on the windows that BGWM made always on top. It stays if BGWM ends unexpectedly, so that the
 /// next one can still undo it.
@@ -70,6 +69,7 @@ pub fn restore_all() {
 /// Windows that may have to be in front, from front to back.
 fn windows_here() -> Vec<HWND> {
     let mut windows = enumerate();
+    // Dialogs too, or a floating window could hide the question that a tiled one is waiting for.
     windows.retain(|&window| {
         let hwnd = window.0 as isize;
         // SAFETY: no preconditions.
@@ -81,18 +81,6 @@ fn windows_here() -> Vec<HWND> {
                 || virtual_desktop::is_on_all_workspaces(hwnd))
     });
     windows
-}
-
-/// Windows with a title that belong to another one. Otherwise a floating window could hide the
-/// question that a tiled one is waiting for.
-fn is_dialog(window: HWND) -> bool {
-    // SAFETY: a window that is gone has no owner and styles 0.
-    unsafe {
-        let style = GetWindowLongPtrW(window, GWL_STYLE) as u32;
-        GetWindow(window, GW_OWNER).is_ok_and(|owner| !owner.is_invalid())
-            && style & WS_CAPTION.0 == WS_CAPTION.0
-            && ex_style(window) & WS_EX_TOOLWINDOW.0 == 0
-    }
 }
 
 fn ex_style(window: HWND) -> u32 {

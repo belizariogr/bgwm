@@ -324,6 +324,18 @@ impl SettingsApp {
             );
         });
 
+        section_card(ui, "Moving windows", "", |ui| {
+            ui.checkbox(
+                &mut self.config.drag_with_win,
+                "Hold Win and drag a window from anywhere to move it",
+            );
+            ui.label(
+                RichText::new("Not for windows in full screen. Esc puts the window back.")
+                    .small()
+                    .color(TEXT_MUTED),
+            );
+        });
+
         section_card(ui, "Updates", "", |ui| {
             let mut auto_update = self.config.auto_update;
             if ui
