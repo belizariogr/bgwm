@@ -171,6 +171,7 @@ impl eframe::App for SettingsApp {
                                     self.draw_hotkeys_tab(ui);
                                     self.draw_window_hotkeys(ui);
                                     self.draw_start_menu_hotkey(ui);
+                                    self.draw_disabled_hotkeys(ui);
                                 }
                                 SettingsTab::Tiling => {
                                     self.draw_tiling_tab(ui);
@@ -669,6 +670,55 @@ impl SettingsApp {
                 });
             },
         );
+    }
+
+    fn draw_disabled_hotkeys(&mut self, ui: &mut egui::Ui) {
+        let mut add_clicked = false;
+        let mut remove_idx = None;
+        section_card_with_action(
+            ui,
+            "Disabled hotkeys",
+            "They do nothing, neither in Windows nor in programs, in all workspaces.",
+            |ui| {
+                add_clicked = secondary_button(ui, "+ Add hotkey").clicked();
+            },
+            |ui| {
+                if self.config.disabled_hotkeys.is_empty() {
+                    ui.label(RichText::new("No hotkeys are disabled.").color(TEXT_MUTED));
+                }
+                let spacing = ui.spacing().item_spacing.x;
+                let width = hotkey_binding_width(ui.available_width(), spacing);
+                for (idx, hotkey) in self.config.disabled_hotkeys.iter_mut().enumerate() {
+                    ui.horizontal(|ui| {
+                        let text = hotkey.clone();
+                        hotkey_binding_field(
+                            ui,
+                            width,
+                            GRID_ROW_HEIGHT,
+                            text,
+                            "e.g. Win+H",
+                            |text| {
+                                *hotkey = text;
+                            },
+                        );
+                        let remove =
+                            egui::Button::new(RichText::new("\u{1F5D1}").size(16.0).color(ERROR))
+                                .fill(Color32::TRANSPARENT)
+                                .stroke(Stroke::new(1.0_f32, BORDER))
+                                .min_size(Vec2::splat(APP_RULE_DELETE_BUTTON_SIZE));
+                        if ui.add(remove).on_hover_text("Enable it again").clicked() {
+                            remove_idx = Some(idx);
+                        }
+                    });
+                }
+            },
+        );
+        if let Some(idx) = remove_idx {
+            self.config.disabled_hotkeys.remove(idx);
+        }
+        if add_clicked {
+            self.config.disabled_hotkeys.push(String::new());
+        }
     }
 
     fn draw_tiling_tab(&mut self, ui: &mut egui::Ui) {
@@ -1362,6 +1412,9 @@ impl SettingsApp {
     }
 
     fn apply(&mut self) -> Result<(), ConfigError> {
+        self.config
+            .disabled_hotkeys
+            .retain(|hotkey| !hotkey.trim().is_empty());
         self.config.settings_window =
             SettingsWindow::clamp(self.last_window_size.x, self.last_window_size.y);
         self.config.validate()?;

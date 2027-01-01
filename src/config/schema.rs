@@ -128,6 +128,9 @@ pub struct Config {
     /// Opens the Start menu instead of the Win key alone. Empty leaves that to the Win key.
     #[serde(default)]
     pub start_menu_hotkey: String,
+    /// Combos that do nothing, neither in Windows nor in programs.
+    #[serde(default)]
+    pub disabled_hotkeys: Vec<String>,
     /// 1-based workspace index → icon spec (`"<style>:<name>"`) shown in the tray.
     /// Missing/empty means the workspace number is rendered instead.
     #[serde(default)]
@@ -180,6 +183,7 @@ impl Default for Config {
                 .map(|command| (command.key().into(), command.default_hotkey().into()))
                 .collect(),
             start_menu_hotkey: String::new(),
+            disabled_hotkeys: Vec::new(),
             workspace_icons: HashMap::new(),
             workspace_layouts: HashMap::new(),
             first_window_only: Vec::new(),
@@ -265,6 +269,16 @@ impl Config {
                 return Err(ConfigError::Validation(format!(
                     "duplicate hotkey binding: {}",
                     self.start_menu_hotkey
+                )));
+            }
+            seen.push(hotkey);
+        }
+
+        for hotkey in self.disabled_bindings()? {
+            if seen.contains(&hotkey) {
+                return Err(ConfigError::Validation(format!(
+                    "duplicate hotkey binding: {}",
+                    hotkey.display
                 )));
             }
             seen.push(hotkey);
@@ -401,6 +415,7 @@ impl Config {
                 .chain(self.move_hotkeys.values())
                 .chain(self.window_hotkeys.values())
                 .chain([&self.start_menu_hotkey])
+                .chain(&self.disabled_hotkeys)
                 .chain(self.app_rules.iter().map(|rule| &rule.launch_hotkey))
                 .any(|used| Hotkey::parse(used).ok() == default);
             let hotkey = if is_used {
@@ -421,6 +436,24 @@ impl Config {
         Hotkey::parse(&self.start_menu_hotkey)
             .map(Some)
             .map_err(|e| ConfigError::Validation(format!("invalid Start menu hotkey: {e}")))
+    }
+
+    pub fn disabled_bindings(&self) -> Result<Vec<Hotkey>, ConfigError> {
+        self.disabled_hotkeys
+            .iter()
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| {
+                let hotkey = Hotkey::parse(text).map_err(|e| {
+                    ConfigError::Validation(format!("invalid disabled hotkey {text}: {e}"))
+                })?;
+                if hotkey.types_text() {
+                    return Err(ConfigError::Validation(format!(
+                        "{text} alone cannot be disabled: it is needed for typing"
+                    )));
+                }
+                Ok(hotkey)
+            })
+            .collect()
     }
 
     /// Empty if it is turned off.
@@ -591,6 +624,29 @@ mod tests {
         config.add_missing_window_hotkeys();
         let bindings = config.window_bindings().unwrap();
         assert!(bindings.iter().all(|(other, _)| *other != command));
+    }
+
+    #[test]
+    fn disabled_hotkeys_are_validated() {
+        let with = |hotkeys: &[&str]| Config {
+            disabled_hotkeys: hotkeys.iter().map(|text| (*text).into()).collect(),
+            ..Config::default()
+        };
+        let config = with(&["Win+H", "", "Ctrl+Shift+Esc", "F1"]);
+        config.validate().unwrap();
+        assert_eq!(config.disabled_bindings().unwrap().len(), 3);
+        let json = serde_json::to_string(&config).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
+        // Twice, used for something else, wrong, or needed for typing.
+        for wrong in [
+            &["Win+H", "win+h"][..],
+            &["Win+1"],
+            &["Win+"],
+            &["A"],
+            &["Shift+A"],
+        ] {
+            assert!(with(wrong).validate().is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

@@ -78,6 +78,8 @@ Default bindings:
 | Grow or shrink a tile | `Win+Shift++` / `Win+Shift+-` |
 
 
+Under **Settings > Hotkeys > Disabled hotkeys** you can list combos that should do nothing, such as `Win+H`.
+
 Example config fragment:
 
 ```json

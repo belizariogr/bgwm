@@ -14,6 +14,8 @@ pub enum HotkeyAction {
     Window(WindowCommand),
     /// While this has a hotkey, Win alone does nothing.
     OpenStartMenu,
+    /// Only keeps the combo from everyone else.
+    Nothing,
 }
 
 impl HotkeyAction {

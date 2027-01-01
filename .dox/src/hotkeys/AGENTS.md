@@ -51,6 +51,10 @@ working for everything else.
   It works in floating workspaces too. It asks as the close button does, so unsaved work is not lost, and
   never reaches the desktop, where it would ask to shut down.
 
+- **A list of hotkeys can be disabled** (user): they are bindings that do nothing, so the combo reaches
+  neither Windows nor programs. Keys needed for typing are refused, or a typing error in the settings would
+  take a letter from the keyboard. `Ctrl+Alt+Del` cannot be disabled by any program.
+
 - **`+` is a separator and also a key**: the last one of `Win++` is the key. A hotkey with `+` or `-`
   also works in the number pad, where they are other keys for Windows.
 

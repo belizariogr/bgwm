@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use thiserror::Error;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_ADD, VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT,
+    VIRTUAL_KEY, VK_ADD, VK_F1, VK_F24, VK_OEM_MINUS, VK_OEM_PLUS, VK_SUBTRACT,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -86,6 +86,12 @@ impl PartialEq for Hotkey {
 impl Eq for Hotkey {}
 
 impl Hotkey {
+    /// Without Win, Ctrl or Alt only function keys are not needed for writing and editing.
+    pub fn types_text(&self) -> bool {
+        let Modifiers { ctrl, alt, win, .. } = self.modifiers;
+        !(ctrl || alt || win || (VK_F1.0..=VK_F24.0).contains(&self.key.0))
+    }
+
     pub fn parse(input: &str) -> Result<Self, HotkeyParseError> {
         // The last `+` of `Win++` is the key.
         let input = input.trim();
