@@ -97,6 +97,9 @@ pub struct Config {
     /// `WindowCommand::key` → hotkey string. Empty turns it off.
     #[serde(default)]
     pub window_hotkeys: HashMap<String, String>,
+    /// Opens the Start menu instead of the Win key alone. Empty leaves that to the Win key.
+    #[serde(default)]
+    pub start_menu_hotkey: String,
     /// 1-based workspace index → icon spec (`"<style>:<name>"`) shown in the tray.
     /// Missing/empty means the workspace number is rendered instead.
     #[serde(default)]
@@ -143,6 +146,7 @@ impl Default for Config {
                 .iter()
                 .map(|command| (command.key().into(), command.default_hotkey().into()))
                 .collect(),
+            start_menu_hotkey: String::new(),
             workspace_icons: HashMap::new(),
             workspace_layouts: HashMap::new(),
             first_window_only: Vec::new(),
@@ -216,6 +220,16 @@ impl Config {
                 return Err(ConfigError::Validation(format!(
                     "duplicate hotkey binding: {}",
                     self.window_hotkey(command)
+                )));
+            }
+            seen.push(hotkey);
+        }
+
+        if let Some(hotkey) = self.start_menu_binding()? {
+            if seen.contains(&hotkey) {
+                return Err(ConfigError::Validation(format!(
+                    "duplicate hotkey binding: {}",
+                    self.start_menu_hotkey
                 )));
             }
             seen.push(hotkey);
@@ -343,6 +357,7 @@ impl Config {
                 .values()
                 .chain(self.move_hotkeys.values())
                 .chain(self.window_hotkeys.values())
+                .chain([&self.start_menu_hotkey])
                 .chain(self.app_rules.iter().map(|rule| &rule.launch_hotkey))
                 .any(|used| Hotkey::parse(used).ok() == default);
             let hotkey = if is_used {
@@ -353,6 +368,16 @@ impl Config {
             self.window_hotkeys
                 .insert(command.key().into(), hotkey.into());
         }
+    }
+
+    /// `None` if the Win key alone opens the Start menu.
+    pub fn start_menu_binding(&self) -> Result<Option<Hotkey>, ConfigError> {
+        if self.start_menu_hotkey.trim().is_empty() {
+            return Ok(None);
+        }
+        Hotkey::parse(&self.start_menu_hotkey)
+            .map(Some)
+            .map_err(|e| ConfigError::Validation(format!("invalid Start menu hotkey: {e}")))
     }
 
     /// Empty if it is turned off.
@@ -523,6 +548,21 @@ mod tests {
         config.add_missing_window_hotkeys();
         let bindings = config.window_bindings().unwrap();
         assert!(bindings.iter().all(|(other, _)| *other != command));
+    }
+
+    #[test]
+    fn start_menu_hotkey_is_optional_and_validated() {
+        let mut config = Config::default();
+        assert!(config.start_menu_binding().unwrap().is_none());
+        config.start_menu_hotkey = "Win+Space".into();
+        config.validate().unwrap();
+        assert!(config.start_menu_binding().unwrap().is_some());
+        let json = serde_json::to_string(&config).unwrap();
+        assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
+        for wrong in ["Win+1", "Win"] {
+            config.start_menu_hotkey = wrong.into();
+            assert!(config.validate().is_err());
+        }
     }
 
     #[test]

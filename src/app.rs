@@ -234,6 +234,7 @@ impl BgwmApp {
         let move_window = config.move_bindings().unwrap_or_default();
         let launch = config.launch_bindings().unwrap_or_default();
         let window = config.window_bindings().unwrap_or_default();
+        let start_menu = config.start_menu_binding().unwrap_or_default();
 
         let switch = switch
             .into_iter()
@@ -251,6 +252,7 @@ impl BgwmApp {
             .chain(move_window)
             .chain(launch)
             .chain(window)
+            .chain(start_menu.map(|hotkey| (hotkey, HotkeyAction::OpenStartMenu)))
             .collect();
         let number_pad: HotkeyBindings = bindings
             .iter()
@@ -535,6 +537,7 @@ impl BgwmApp {
                 self.launch_or_focus_executable(&executable);
             }
             HotkeyAction::Window(command) => self.run_window_command(command),
+            HotkeyAction::OpenStartMenu => crate::hotkeys::open_start_menu(),
         }
     }
 

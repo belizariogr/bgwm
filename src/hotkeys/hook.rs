@@ -217,6 +217,12 @@ impl Keys {
         }
     }
 
+    fn start_menu_has_hotkey(&self) -> bool {
+        self.bindings
+            .values()
+            .any(|action| *action == HotkeyAction::OpenStartMenu)
+    }
+
     /// `None` if the event must take the normal path.
     fn on_win(&mut self, vk: u16, down: bool, win_known: bool) -> Option<Decision> {
         if !down {
@@ -224,13 +230,16 @@ impl Keys {
             if !self.win.remove(&vk) {
                 return None;
             }
-            return Some(if self.win.is_empty() && !self.win_used {
+            let opens_start = !self.win_used && !self.start_menu_has_hotkey();
+            return Some(if self.win.is_empty() && opens_start {
                 Decision::Return(WindowsAction::StartMenu)
             } else {
                 Decision::Swallow
             });
         }
-        if win_known || !self.bindings.keys().any(|(modifiers, _)| modifiers.win) {
+        let is_needed = self.start_menu_has_hotkey()
+            || self.bindings.keys().any(|(modifiers, _)| modifiers.win);
+        if win_known || !is_needed {
             return None;
         }
         if self.win.is_empty() {
@@ -761,6 +770,38 @@ mod tests {
         assert_eq!(keys.on_key(left, true, 30, none), returned(left, WIN));
         keys.on_key(left, false, 40, none);
         assert_eq!(keys.on_key(KEY_1, true, 50, none), fire(1));
+    }
+
+    #[test]
+    fn win_alone_does_nothing_if_the_start_menu_has_a_hotkey() {
+        let space = b' ' as u16;
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::NONE
+        };
+        // Also when no hotkey uses Win.
+        for modifiers in [WIN, ctrl] {
+            let mut keys = Keys::default();
+            keys.bindings
+                .insert((modifiers, space), HotkeyAction::OpenStartMenu);
+            assert_eq!(keys.on_key(VK_LWIN.0, true, 0, none), Decision::Swallow);
+            assert_eq!(keys.on_key(VK_LWIN.0, false, 10, none), Decision::Swallow);
+            // Other combos still go to Windows.
+            keys.on_key(VK_LWIN.0, true, 20, none);
+            assert_eq!(keys.on_key(KEY_E, true, 30, none), returned(KEY_E, WIN));
+        }
+
+        let mut keys = keys();
+        keys.bindings
+            .insert((WIN, space), HotkeyAction::OpenStartMenu);
+        keys.on_key(VK_LWIN.0, true, 0, none);
+        assert_eq!(
+            keys.on_key(space, true, 10, none),
+            Decision::Fire {
+                action: HotkeyAction::OpenStartMenu,
+                deliver: false
+            }
+        );
     }
 
     #[test]

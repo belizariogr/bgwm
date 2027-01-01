@@ -170,6 +170,7 @@ impl eframe::App for SettingsApp {
                                 SettingsTab::Hotkeys => {
                                     self.draw_hotkeys_tab(ui);
                                     self.draw_window_hotkeys(ui);
+                                    self.draw_start_menu_hotkey(ui);
                                 }
                                 SettingsTab::Tiling => {
                                     self.draw_tiling_tab(ui);
@@ -589,6 +590,29 @@ impl SettingsApp {
                             ui.end_row();
                         }
                     });
+            },
+        );
+    }
+
+    fn draw_start_menu_hotkey(&mut self, ui: &mut egui::Ui) {
+        section_card(
+            ui,
+            "Start menu",
+            "Opens the Start menu instead of the Win key, which then does nothing when pressed alone. Leave it empty to keep the Win key.",
+            |ui| {
+                let spacing = ui.spacing().item_spacing.x;
+                let width = hotkey_binding_width(ui.available_width(), spacing);
+                egui::Grid::new("start_menu_hotkey_grid").num_columns(2).min_row_height(GRID_ROW_HEIGHT).show(ui, |ui| {
+                    ui.label(RichText::new("Open the Start menu with").color(Color32::WHITE));
+                    hotkey_binding_field(
+                        ui,
+                        width,
+                        GRID_ROW_HEIGHT,
+                        self.config.start_menu_hotkey.clone(),
+                        "Win key alone, or e.g. Win+Space",
+                        |text| self.config.start_menu_hotkey = text,
+                    );
+                });
             },
         );
     }

@@ -12,6 +12,8 @@ pub enum HotkeyAction {
     MoveWindowToWorkspace(u32),
     LaunchExecutable(String),
     Window(WindowCommand),
+    /// While this has a hotkey, Win alone does nothing.
+    OpenStartMenu,
 }
 
 pub(super) type KeyCombo = (Modifiers, u16);

@@ -76,7 +76,8 @@ pub(super) fn may_repeat(vk: u16) -> bool {
     .contains(&vk)
 }
 
-pub(super) fn open_start_menu() {
+/// Closes it if it is open, like the Win key.
+pub fn open_start_menu() {
     // SAFETY: the strings are static, and posting a message has no memory preconditions.
     let result = unsafe {
         FindWindowW(w!("Shell_TrayWnd"), None).and_then(|taskbar| {

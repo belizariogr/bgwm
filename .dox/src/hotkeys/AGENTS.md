@@ -53,6 +53,10 @@ working for everything else.
   and `Win+arrows` snap windows. The hook only ignores them: removing the bindings would rewrite
   `DisabledHotkeys` at every switch.
 
+- **The Start menu can get its own hotkey, and then Win alone does nothing** (user). Off by default. The
+  Win key is kept from Windows for that even if no other hotkey uses it. In an elevated window Win alone
+  still opens it, unless BGWM is elevated too.
+
 ## Work Guidance
 
 - Test Win alone and Win combos by hand after any change here (`docs/testing.md`, Hotkeys).
