@@ -17,7 +17,7 @@ settings window, which is the same executable started with `--settings`.
   channel or a callback and never call each other's side effects.
 - All window and workspace changes happen on the main thread. Hook callbacks only send events.
 - `UserEvent` wakes the `winit` loop at once. `poll_background` also runs every 200 ms, for what
-  Windows does not notify (theme, config file, tray retry, monitors and taskbar).
+  Windows does not notify (theme, config file, tray retry, workspaces at startup, monitors and taskbar).
 - Command line: `--settings`, `--release-hotkeys` (uninstaller), `--install-admin-task`,
   `--remove-admin-task`, `--from-admin-task`. Changing one means changing `installer/` too.
 - Workspaces are 1-based everywhere outside `virtual_desktop`.

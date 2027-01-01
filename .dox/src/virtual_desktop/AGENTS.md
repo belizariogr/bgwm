@@ -20,6 +20,9 @@ Everything BGWM asks of Windows virtual desktops, behind 1-based numbers.
 
 - **`winvd` instead of our own COM code.** Switching uses undocumented interfaces that change with
   Windows builds, and the crate follows them (inferred).
+- **At startup the workspaces are read every second, until 30 s after the first answer**
+  (`poll_workspaces_at_startup` in `app.rs`). At sign-in BGWM starts before Explorer knows them, and no
+  event tells when it does. Guessing a number left the tray menu with 4 workspaces out of 11.
 - **The focus is restored 50 ms after a switch, and only if Windows did not do it.** The window
   chosen is the first in the stacking order, which is the last used. An always-on-top window comes
   before it, so the active window is checked first.

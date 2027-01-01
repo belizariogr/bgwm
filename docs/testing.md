@@ -7,6 +7,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Tray icon appears and shows the current workspace number (1-based).
 - [ ] Icon updates immediately when switching desktops (Win+Tab, Ctrl+Win+Left/Right, or configured hotkeys).
 - [ ] Right-click menu lists all workspaces; current workspace shows a checkmark.
+- [ ] After Windows starts and signs in, the menu lists all workspaces within a few seconds, without switching.
 - [ ] Selecting a workspace from the menu switches desktops.
 - [ ] **Settings** opens the configuration window.
 - [ ] **Exit** closes the app.

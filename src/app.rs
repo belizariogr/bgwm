@@ -38,6 +38,10 @@ const ROUTE_RETRY_DELAYS: [Duration; 5] = [
     Duration::from_millis(200),
 ];
 const TRAY_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+/// How often the workspaces are read again after BGWM starts.
+const WORKSPACES_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// How long they are still read after the first answer, as Explorer may be loading them.
+const WORKSPACES_SETTLE_TIME: Duration = Duration::from_secs(30);
 /// How long a switch is protected from being undone by Windows (see `keep_last_switch`).
 const SWITCH_GUARD: Duration = Duration::from_millis(400);
 /// How long the first window of a program opened by hotkey may take to appear and still be focused.
@@ -117,6 +121,10 @@ pub struct BgwmApp {
     pending_app_routes: Vec<PendingAppRoute>,
     current_workspace: u32,
     workspace_count: u32,
+    /// When to read the workspaces again. `None` once Explorer had time to load them.
+    workspaces_check_at: Option<Instant>,
+    /// When Windows first told the number of workspaces.
+    workspaces_known_at: Option<Instant>,
     child_job: Option<ChildProcessJob>,
     settings_child: Option<std::process::Child>,
     pending_tray_action: Option<PendingTrayAction>,
@@ -154,6 +162,8 @@ impl BgwmApp {
             pending_app_routes: Vec::new(),
             current_workspace: WORKSPACE_INDEX_BASE,
             workspace_count: WORKSPACE_INDEX_BASE,
+            workspaces_check_at: None,
+            workspaces_known_at: None,
             child_job: None,
             settings_child: None,
             pending_tray_action: None,
@@ -209,9 +219,12 @@ impl BgwmApp {
     }
 
     fn init_services(&mut self) {
-        self.workspace_count = virtual_desktop::workspace_count().unwrap_or(4);
-        self.current_workspace =
-            virtual_desktop::current_workspace_index().unwrap_or(WORKSPACE_INDEX_BASE);
+        if self.refresh_workspace_state() {
+            self.workspaces_known_at = Some(Instant::now());
+        } else {
+            warn!("Windows does not know the workspaces yet, will retry");
+        }
+        self.workspaces_check_at = Some(Instant::now() + WORKSPACES_CHECK_INTERVAL);
 
         self.last_light_theme = Some(crate::tray::uses_light_theme());
         self.refresh_tray_icon();
@@ -662,12 +675,40 @@ impl BgwmApp {
         }
     }
 
-    fn refresh_workspace_state(&mut self) {
-        if let Ok(count) = virtual_desktop::workspace_count() {
+    /// Returns whether Windows told both the number of workspaces and the current one.
+    fn refresh_workspace_state(&mut self) -> bool {
+        let count = virtual_desktop::workspace_count();
+        let current = virtual_desktop::current_workspace_index();
+        let known = count.is_ok() && current.is_ok();
+        if let Ok(count) = count {
             self.workspace_count = count;
         }
-        if let Ok(current) = virtual_desktop::current_workspace_index() {
+        if let Ok(current) = current {
             self.current_workspace = current.min(self.workspace_count).max(WORKSPACE_INDEX_BASE);
+        }
+        known
+    }
+
+    /// At sign-in BGWM starts before Explorer knows the workspaces, and no event tells when it does.
+    fn poll_workspaces_at_startup(&mut self) {
+        let now = Instant::now();
+        if self.workspaces_check_at.is_none_or(|due| due > now) {
+            return;
+        }
+        let before = (self.workspace_count, self.current_workspace);
+        let first_answer = self.refresh_workspace_state() && self.workspaces_known_at.is_none();
+        if first_answer {
+            self.workspaces_known_at = Some(now);
+        }
+        self.workspaces_check_at = next_workspaces_check(self.workspaces_known_at, now);
+
+        if first_answer || before != (self.workspace_count, self.current_workspace) {
+            info!(
+                "workspaces found after the start: {}, current {}",
+                self.workspace_count, self.current_workspace
+            );
+            self.schedule_tray_menu_rebuild();
+            self.schedule_tiling();
         }
     }
 
@@ -1134,6 +1175,7 @@ impl BgwmApp {
         self.update_window_hotkeys();
         self.poll_theme_change();
         self.poll_popup_blocker();
+        self.poll_workspaces_at_startup();
         if self.tray_retry_at.is_some_and(|due| due <= Instant::now()) {
             self.refresh_workspace_state();
             self.schedule_tray_menu_rebuild();
@@ -1264,9 +1306,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn next_workspaces_check(known_at: Option<Instant>, now: Instant) -> Option<Instant> {
+    let settled = known_at.is_some_and(|known| now.duration_since(known) >= WORKSPACES_SETTLE_TIME);
+    (!settled).then(|| now + WORKSPACES_CHECK_INTERVAL)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspaces_are_read_until_explorer_had_time_to_load_them() {
+        let start = Instant::now();
+        let late = start + Duration::from_secs(600);
+        let next = Some(late + WORKSPACES_CHECK_INTERVAL);
+        assert_eq!(next_workspaces_check(None, late), next);
+        assert_eq!(next_workspaces_check(Some(late), late), next);
+        assert_eq!(next_workspaces_check(Some(start), late), None);
+    }
 
     fn app_with_pending_route(hwnd: isize, pid: u32) -> BgwmApp {
         let mut app = BgwmApp::new(Config::default());
