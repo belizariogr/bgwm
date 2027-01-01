@@ -33,16 +33,6 @@ impl Rect {
             Direction::Stacked => (self.top, self.bottom),
         }
     }
-
-    /// Whether the point is in the right half, or in the lower one if `Stacked`.
-    pub fn is_in_second_half(&self, (x, y): (i32, i32), direction: Direction) -> bool {
-        let (start, end) = self.range(direction);
-        let position = match direction {
-            Direction::SideBySide => x,
-            Direction::Stacked => y,
-        };
-        position >= start + (end - start) / 2
-    }
 }
 
 /// Spacing takes at most a quarter of a length, so that something is always left for windows.

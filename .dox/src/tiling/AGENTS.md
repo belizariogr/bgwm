@@ -54,10 +54,13 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   nothing else is arranged.
 - **The border is a window of BGWM** with the accent color, in front of everything and transparent to the
   mouse. It exists only during the drag, and not for a window alone in the workspace (user).
-- **The half under the mouse decides between swapping and dividing** (user). Over a window beside the
-  dragged one, the upper half swaps, and the lower half divides that window in two with the dragged one
-  below. Over a window above or below, the left half swaps and the right half divides side by side. Between
-  two windows this inverts their split. Rejected: dividing by how far the window was moved.
+- **Dragging over another window swaps the two, unless the mouse goes more than a quarter into the block**
+  (user). Beside each other, that is a quarter of its height from the top: the block is then divided in two
+  with the dragged one below. Between two windows this inverts their split. Rejected: half of the
+  block, which was too far.
+- **One above the other, they end side by side if the mouse moved sideways by more than a quarter of the
+  width**, and the dragged one goes to that side. The movement counts and not the position, as a
+  title can be held anywhere along the width.
 - **Windows of different monitors only swap**, as they have no split in common.
 - **Moving changes two opposite edges, and resizing never does.** That tells them apart, as Windows
   sends the same events for both.

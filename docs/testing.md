@@ -61,11 +61,11 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Three tiles: same with the edge between the two stacked ones, and with a corner. Esc during the drag undoes it.
 - [ ] Resize two tiles, close one and open it again: the split is back in the middle. Same with a program that closes to the tray.
 - [ ] Drag an edge next to the border of the screen: it returns to its place when released.
-- [ ] Two tiles side by side: drag one over the lower half of the other. They become stacked at once, with the dragged one below, and the border shows it. Over the upper half they swap. Same from either window.
-- [ ] Two stacked tiles: over the right half they become side by side, over the left half they swap.
-- [ ] Three tiles: drag the last over the lower half of the first. Only the first block is divided.
+- [ ] Two tiles side by side: drag one straight over the other. They swap. With the mouse more than a quarter of the height down, they become stacked, with the dragged one below, and the border shows it. Same from either window.
+- [ ] Two stacked tiles: drag one straight over the other, holding the title at its left and at its right end. They swap both times. Moving the mouse sideways by more than a quarter of the width too, they become side by side, with the dragged one on that side.
+- [ ] Three tiles: drag the last over the lower part of the first. Only the first block is divided.
 - [ ] With two stacked tiles, close one and open it again: they are side by side.
-- [ ] Drag a tile by its title over the half of another that swaps: that one moves at once to the free place, and a border in the accent color shows where the dragged one will go. Going on to a third tile, the second goes back. On release the window goes to the border and the border disappears.
+- [ ] Drag a tile by its title straight over another one: that one moves at once to the free place, and a border in the accent color shows where the dragged one will go. Going on to a third tile, the second goes back. On release the window goes to the border and the border disappears.
 - [ ] Drag the only tile of a workspace: no border appears, and it goes back on release.
 - [ ] Drag a tile over another and back to its own place, or press Esc: everything goes back.
 - [ ] With two monitors, drop a tile on one of the other monitor: they swap. On an empty monitor, it stays there.
