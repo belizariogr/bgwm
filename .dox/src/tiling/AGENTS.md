@@ -50,6 +50,12 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   nothing else is arranged.
 - **The border is a window of BGWM** with the accent color, in front of everything and transparent to the
   mouse. It exists only during the drag, and not for a window alone in the workspace (user).
+- **The near half of another window flips their split, the far half swaps** (user: moving a window less
+  than half way into the next one inverts the direction). Near is the side the dragged window comes
+  from. The order stays. The split is that of the first of the two windows.
+- **Each split knows whether it breaks the alternation**, and the later ones alternate from there.
+  So flipping the first split inverts the whole layout. Like its share, it is forgotten when
+  the split is, so with one window or none the next one opens side by side again (user).
 - **Moving changes two opposite edges, and resizing never does.** That tells them apart, as Windows
   sends the same events for both.
 - **New windows go last.** When a workspace is tiled for the first time, the last used goes first.

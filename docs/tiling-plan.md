@@ -49,7 +49,8 @@ user rejected that flicker.
 
 ### Step 5: move with hotkeys
 
-- Required: hotkeys that move the focused window to another place in the layout.
+- Required: hotkeys that move the focused window to another place in the layout, and one that flips its
+  split between side by side and stacked (`flip` in `src/tiling/mod.rs`).
 - Suggested: one per direction, swapping with the nearest tile on that side of the same monitor
   (`swap` in `src/tiling/mod.rs`). Keep the search for
   the neighbor pure, in `layout.rs`.

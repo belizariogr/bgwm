@@ -34,14 +34,27 @@ fn fitting(spacing: u32, length: i32) -> i32 {
         .min(length.max(0) / 4)
 }
 
-/// Part of a split that goes to its first window. `shares` may hold fewer than there are splits.
-const HALF: f64 = 0.5;
+/// How the space is divided between a window and all the later ones.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Split {
+    /// Part that goes to the window.
+    pub share: f64,
+    /// Splits alternate between side by side and stacked. This one breaks the alternation, which
+    /// goes on from here.
+    pub flipped: bool,
+}
+
+impl Default for Split {
+    fn default() -> Self {
+        Self {
+            share: 0.5,
+            flipped: false,
+        }
+    }
+}
+
 /// Leaves something of both windows to grab with the mouse.
 const SMALLEST_SHARE: f64 = 0.1;
-
-fn share(shares: &[f64], index: usize) -> f64 {
-    shares.get(index).copied().unwrap_or(HALF)
-}
 
 /// Where the first part ends and the second one starts.
 fn parts(start: i32, end: i32, spacing: u32, share: f64) -> (i32, i32) {
@@ -51,10 +64,10 @@ fn parts(start: i32, end: i32, spacing: u32, share: f64) -> (i32, i32) {
 }
 
 /// The tile of window `index` and what is left for the next ones.
-fn split(area: Rect, index: usize, spacing: TilingSpacing, shares: &[f64]) -> (Rect, Rect) {
+fn split(area: Rect, index: usize, spacing: TilingSpacing, splits: &[Split]) -> (Rect, Rect) {
     let (mut tile, mut rest) = (area, area);
-    let share = share(shares, index);
-    if is_side_by_side(index) {
+    let share = splits.get(index).copied().unwrap_or_default().share;
+    if is_side_by_side(splits, index) {
         (tile.right, rest.left) = parts(area.left, area.right, spacing.inner, share);
     } else {
         (tile.bottom, rest.top) = parts(area.top, area.bottom, spacing.inner, share);
@@ -62,8 +75,10 @@ fn split(area: Rect, index: usize, spacing: TilingSpacing, shares: &[f64]) -> (R
     (tile, rest)
 }
 
-fn is_side_by_side(index: usize) -> bool {
-    index % 2 == 0
+/// The other direction is stacked. `splits` may hold fewer than there are: the rest are default.
+pub fn is_side_by_side(splits: &[Split], index: usize) -> bool {
+    let flips = splits.iter().take(index + 1).filter(|split| split.flipped);
+    (index + flips.count()) % 2 == 0
 }
 
 /// Resizing never changes two opposite edges, and moving always does.
@@ -72,12 +87,12 @@ pub fn is_move(from: Rect, to: Rect) -> bool {
         || (from.top != to.top && from.bottom != to.bottom)
 }
 
-/// Changes the shares after the user resized window `index` from `from` to `to`.
+/// Changes the splits after the user resized window `index` from `from` to `to`.
 pub fn resize(
     area: Rect,
     count: usize,
     spacing: TilingSpacing,
-    shares: &mut Vec<f64>,
+    splits: &mut Vec<Split>,
     index: usize,
     (from, to): (Rect, Rect),
 ) {
@@ -91,12 +106,13 @@ pub fn resize(
         // opposite edge, which must stay where it is when the first one changes.
         let before = (0..index)
             .rev()
-            .find(|split| is_side_by_side(*split) == side_by_side);
-        let own = (is_side_by_side(index) == side_by_side && index + 1 < count).then_some(index);
+            .find(|split| is_side_by_side(splits, *split) == side_by_side);
+        let own =
+            (is_side_by_side(splits, index) == side_by_side && index + 1 < count).then_some(index);
         for (changed, ends_at_edge) in [(before.filter(|_| moved.0), false), (own, true)] {
             let Some(changed) = changed else { continue };
             let rest = (0..changed).fold(area.shrink(spacing.outer), |rest, index| {
-                split(rest, index, spacing, shares).1
+                split(rest, index, spacing, splits).1
             });
             let (start, end, edge) = match (side_by_side, ends_at_edge) {
                 (true, true) => (rest.left, rest.right, to.right),
@@ -107,17 +123,17 @@ pub fn resize(
             let gap = fitting(spacing.inner, end - start);
             let first = if ends_at_edge { edge } else { edge - gap } - start;
             let share = f64::from(first) / f64::from((end - start - gap).max(1));
-            if shares.len() <= changed {
-                shares.resize(changed + 1, HALF);
+            if splits.len() <= changed {
+                splits.resize(changed + 1, Split::default());
             }
-            shares[changed] = share.clamp(SMALLEST_SHARE, 1.0 - SMALLEST_SHARE);
+            splits[changed].share = share.clamp(SMALLEST_SHARE, 1.0 - SMALLEST_SHARE);
         }
     }
 }
 
 /// Fibonacci layout: every new window takes a part of the last one. The first split is side by
 /// side, the next one above and below, and so on, always towards the bottom right corner.
-pub fn fibonacci(area: Rect, count: usize, spacing: TilingSpacing, shares: &[f64]) -> Vec<Rect> {
+pub fn fibonacci(area: Rect, count: usize, spacing: TilingSpacing, splits: &[Split]) -> Vec<Rect> {
     let mut tiles = Vec::with_capacity(count);
     let mut rest = area.shrink(spacing.outer);
     for index in 0..count {
@@ -125,7 +141,7 @@ pub fn fibonacci(area: Rect, count: usize, spacing: TilingSpacing, shares: &[f64
             tiles.push(rest);
             break;
         }
-        let (tile, next) = split(rest, index, spacing, shares);
+        let (tile, next) = split(rest, index, spacing, splits);
         tiles.push(tile);
         rest = next;
     }
@@ -158,9 +174,9 @@ mod tests {
         let from = fibonacci(SCREEN, count, SPACING, &[])[index];
         let mut to = from;
         change(&mut to);
-        let mut shares = Vec::new();
-        resize(SCREEN, count, SPACING, &mut shares, index, (from, to));
-        fibonacci(SCREEN, count, SPACING, &shares)
+        let mut splits = Vec::new();
+        resize(SCREEN, count, SPACING, &mut splits, index, (from, to));
+        fibonacci(SCREEN, count, SPACING, &splits)
     }
 
     #[test]
@@ -190,6 +206,54 @@ mod tests {
                 rect(10, 10, 580, 790),
                 rect(600, 10, 1590, 280),
                 rect(600, 300, 1590, 790)
+            ]
+        );
+    }
+
+    fn flipped(index: usize) -> Vec<Split> {
+        let mut splits = vec![Split::default(); index + 1];
+        splits[index].flipped = true;
+        splits
+    }
+
+    #[test]
+    fn flipping_the_first_split_inverts_everything() {
+        assert_eq!(
+            fibonacci(SCREEN, 3, NO_SPACING, &flipped(0)),
+            [
+                rect(0, 0, 1600, 400),
+                rect(0, 400, 800, 800),
+                rect(800, 400, 1600, 800)
+            ]
+        );
+    }
+
+    #[test]
+    fn flipping_a_later_split_keeps_the_ones_before() {
+        assert_eq!(
+            fibonacci(SCREEN, 4, NO_SPACING, &flipped(1)),
+            [
+                rect(0, 0, 800, 800),
+                rect(800, 0, 1200, 800),
+                rect(1200, 0, 1600, 400),
+                rect(1200, 400, 1600, 800)
+            ]
+        );
+    }
+
+    #[test]
+    fn resizing_follows_flipped_splits() {
+        // Three columns: the middle one has a neighbor on each side.
+        let mut splits = flipped(1);
+        let from = fibonacci(SCREEN, 3, NO_SPACING, &splits)[1];
+        let to = Rect { left: 600, ..from };
+        resize(SCREEN, 3, NO_SPACING, &mut splits, 1, (from, to));
+        assert_eq!(
+            fibonacci(SCREEN, 3, NO_SPACING, &splits),
+            [
+                rect(0, 0, 600, 800),
+                rect(600, 0, 1200, 800),
+                rect(1200, 0, 1600, 800)
             ]
         );
     }
