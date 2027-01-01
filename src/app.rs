@@ -43,6 +43,8 @@ const LAUNCH_FOCUS_TIMEOUT: Duration = Duration::from_secs(10);
 const BACKGROUND_POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Opening a window or switching sends many events, and the layout waits for the last one.
 const TILING_DELAY: Duration = Duration::from_millis(30);
+/// Slow programs fall behind the mouse if they are asked for a new size at every event.
+const DRAG_STEP: Duration = Duration::from_millis(15);
 /// The layout is checked again after this long, as programs may move their window after showing it.
 const TILING_CHECK_DELAY: Duration = Duration::from_millis(250);
 
@@ -121,6 +123,8 @@ pub struct BgwmApp {
     popup_blocker: Option<SwitchPopupBlocker>,
     tiler: Tiler,
     tiling_due: Option<Instant>,
+    /// When the neighbors of a window that is being resized follow it.
+    drag_due: Option<Instant>,
     tiling_check_pending: bool,
 }
 
@@ -152,6 +156,7 @@ impl BgwmApp {
             popup_blocker: None,
             tiler: Tiler::default(),
             tiling_due: None,
+            drag_due: None,
             tiling_check_pending: false,
         }
     }
@@ -444,6 +449,13 @@ impl BgwmApp {
     }
 
     fn poll_tiling(&mut self) {
+        if self
+            .drag_due
+            .take_if(|due| *due <= Instant::now())
+            .is_some()
+        {
+            self.tiler.dragged();
+        }
         // Windows only tells this to programs with a window of their own.
         if self.is_tiled(self.current_workspace) && self.tiler.work_areas_changed() {
             self.schedule_tiling();
@@ -468,11 +480,13 @@ impl BgwmApp {
 
     /// When the event loop must run again even if nothing happens.
     fn next_wake(&self) -> Instant {
-        let poll = Instant::now() + BACKGROUND_POLL_INTERVAL;
-        match self.tiling_due {
-            Some(due) if self.pending_app_routes.is_empty() => due.min(poll),
-            _ => poll,
-        }
+        let tiling_due = self
+            .tiling_due
+            .filter(|_| self.pending_app_routes.is_empty());
+        [tiling_due, self.drag_due]
+            .into_iter()
+            .flatten()
+            .fold(Instant::now() + BACKGROUND_POLL_INTERVAL, Instant::min)
     }
 
     fn handle_hotkey(&mut self, action: HotkeyAction) {
@@ -685,6 +699,20 @@ impl BgwmApp {
     fn handle_app_window_event(&mut self, event: AppWindowEvent) {
         match event {
             AppWindowEvent::MainWindowOpening { hwnd } => self.prepare_window(hwnd),
+            AppWindowEvent::WindowDragStarted { hwnd } => {
+                match virtual_desktop::current_workspace_id() {
+                    Ok(workspace) => self.tiler.drag_started(workspace, hwnd),
+                    Err(e) => debug!("cannot follow a resize: {e}"),
+                }
+            }
+            AppWindowEvent::WindowDragged => {
+                self.drag_due.get_or_insert(Instant::now() + DRAG_STEP);
+            }
+            AppWindowEvent::WindowDragEnded { hwnd } => {
+                self.drag_due = None;
+                self.tiler.drag_ended();
+                self.handle_app_window_event(AppWindowEvent::WindowChanged { hwnd });
+            }
             AppWindowEvent::WindowChanged { hwnd } => {
                 if self.tiler.tracks(hwnd) || is_main_window(HWND(hwnd as *mut _)) {
                     self.schedule_tiling();

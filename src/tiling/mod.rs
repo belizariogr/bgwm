@@ -13,7 +13,7 @@ use crate::config::{matches_executable, TilingSpacing};
 use crate::virtual_desktop;
 use crate::window_tracking::{enumerate_main_windows, is_window_valid, MainWindowInfo};
 use first_windows::FirstWindows;
-use layout::{fibonacci, Rect};
+use layout::{fibonacci, resize, Rect};
 
 /// Some programs restore their last position, maximized or not, shortly after opening. A
 /// window maximized later was maximized by the user and is left alone.
@@ -29,6 +29,19 @@ struct Tile {
     since: Instant,
 }
 
+/// A window that the user is moving or resizing with the mouse. It is not placed meanwhile.
+#[derive(Debug)]
+struct Drag {
+    hwnd: isize,
+    workspace: u128,
+    area: Rect,
+    /// Windows that share the monitor with it, in layout order.
+    windows: Vec<isize>,
+    /// As it was before the drag. Everything is computed from here, so Esc undoes it.
+    bounds: Rect,
+    shares: Vec<f64>,
+}
+
 #[derive(Debug, Default)]
 pub struct Tiler {
     /// Windows of each workspace, in layout order. Minimized ones keep their place.
@@ -40,6 +53,9 @@ pub struct Tiler {
     appeared: HashMap<isize, Instant>,
     work_areas: Vec<Rect>,
     spacing: TilingSpacing,
+    /// How the user divided the splits of each workspace and monitor.
+    shares: HashMap<(u128, Rect), Vec<f64>>,
+    drag: Option<Drag>,
 }
 
 impl Tiler {
@@ -55,6 +71,7 @@ impl Tiler {
         self.refused.remove(&hwnd);
         self.appeared.remove(&hwnd);
         self.first_windows.remove(hwnd);
+        self.drag.take_if(|drag| drag.hwnd == hwnd);
         let tracked = self.tracks(hwnd);
         for tiles in self.workspaces.values_mut() {
             tiles.retain(|tile| tile.hwnd != hwnd);
@@ -91,6 +108,100 @@ impl Tiler {
     /// For a workspace that is no longer tiled. Its windows stay where they are.
     pub fn forget_workspace(&mut self, workspace: u128) {
         self.workspaces.remove(&workspace);
+        self.forget_shares(workspace);
+    }
+
+    fn forget_shares(&mut self, workspace: u128) {
+        self.shares.retain(|(other, _), _| *other != workspace);
+    }
+
+    fn tiles(&self, workspace: u128, area: Rect, count: usize) -> Vec<Rect> {
+        let shares = self.shares.get(&(workspace, area));
+        fibonacci(
+            area,
+            count,
+            self.spacing,
+            shares.map_or(&[], |shares| shares),
+        )
+    }
+
+    /// The user started to move or resize a window of the current workspace.
+    pub fn drag_started(&mut self, workspace: u128, hwnd: isize) {
+        self.drag = None;
+        let tiles = self.workspaces.get(&workspace).map_or(&[][..], |t| t);
+        let Some((area, tiles)) = by_monitor(tiles)
+            .into_iter()
+            .find(|(_, tiles)| tiles.iter().any(|tile| tile.hwnd == hwnd))
+        else {
+            return;
+        };
+        let Some(bounds) = window::visible_bounds(hwnd) else {
+            return;
+        };
+        self.drag = Some(Drag {
+            hwnd,
+            workspace,
+            area,
+            windows: tiles.iter().map(|tile| tile.hwnd).collect(),
+            bounds,
+            shares: self
+                .shares
+                .get(&(workspace, area))
+                .cloned()
+                .unwrap_or_default(),
+        });
+    }
+
+    /// The other windows follow the one that is being resized.
+    pub fn dragged(&mut self) {
+        let Some(drag) = &self.drag else {
+            return;
+        };
+        let Some(index) = drag.windows.iter().position(|hwnd| *hwnd == drag.hwnd) else {
+            return;
+        };
+        let Some(bounds) = window::visible_bounds(drag.hwnd) else {
+            return;
+        };
+        // Windows opened or closed meanwhile change what each edge means.
+        let tiles = self.workspaces.get(&drag.workspace).map_or(&[][..], |t| t);
+        let same_windows = by_monitor(tiles).iter().any(|(area, tiles)| {
+            *area == drag.area && tiles.iter().map(|tile| &tile.hwnd).eq(&drag.windows)
+        });
+        if !same_windows || window::is_maximized(drag.hwnd) {
+            return;
+        }
+
+        let mut shares = drag.shares.clone();
+        resize(
+            drag.area,
+            drag.windows.len(),
+            self.spacing,
+            &mut shares,
+            index,
+            (drag.bounds, bounds),
+        );
+        let key = (drag.workspace, drag.area);
+        if self.shares.get(&key).map_or(&[][..], |shares| shares) == shares {
+            return;
+        }
+        self.shares.insert(key, shares);
+
+        let targets = self.tiles(drag.workspace, drag.area, drag.windows.len());
+        for tile in tiles {
+            let index = drag.windows.iter().position(|hwnd| *hwnd == tile.hwnd);
+            if let Some(index) = index {
+                if tile.hwnd != drag.hwnd && !is_enlarged_by_user(tile) {
+                    window::place(tile.hwnd, targets[index]);
+                }
+            }
+        }
+    }
+
+    /// The window goes to its exact place the next time the windows are arranged.
+    pub fn drag_ended(&mut self) {
+        self.dragged();
+        self.drag = None;
     }
 
     /// Whether a monitor or the taskbar changed since the last call.
@@ -124,7 +235,7 @@ impl Tiler {
                 window::is_shown(tile.hwnd) && window::work_area(tile.hwnd) == Some(area)
             })
             .count();
-        if let Some(target) = fibonacci(area, neighbors + 1, self.spacing).last() {
+        if let Some(target) = self.tiles(workspace, area, neighbors + 1).last() {
             window::place(hwnd, *target);
         }
     }
@@ -150,29 +261,27 @@ impl Tiler {
             !first_windows.is_later(hwnd)
                 && belongs_to_current_workspace(hwnd, appeared.contains_key(&hwnd))
         };
-        let tiles = self.workspaces.entry(workspace).or_default();
+        let mut tiles = self.workspaces.remove(&workspace).unwrap_or_default();
         update(
-            tiles,
+            &mut tiles,
             |hwnd| is_window_valid(hwnd) && belongs(hwnd),
             &tileable_windows(open, &self.refused, belongs),
         );
 
-        loop {
-            let mut monitors: Vec<(Rect, Vec<Tile>)> = Vec::new();
-            for tile in tiles.iter().filter(|tile| window::is_shown(tile.hwnd)) {
-                let Some(area) = window::work_area(tile.hwnd) else {
-                    continue;
-                };
-                match monitors.iter_mut().find(|(other, _)| *other == area) {
-                    Some((_, tiles)) => tiles.push(*tile),
-                    None => monitors.push((area, vec![*tile])),
-                }
-            }
+        if tiles.is_empty() {
+            self.forget_shares(workspace);
+        }
 
+        let dragged = self.drag.as_ref().map(|drag| drag.hwnd);
+        loop {
             let mut refused = HashSet::new();
-            for (area, tiles) in monitors {
-                for (tile, target) in tiles.iter().zip(fibonacci(area, tiles.len(), self.spacing)) {
-                    if !is_enlarged_by_user(tile) && !window::place(tile.hwnd, target) {
+            for (area, tiles) in by_monitor(&tiles) {
+                let targets = self.tiles(workspace, area, tiles.len());
+                for (tile, target) in tiles.iter().zip(targets) {
+                    if dragged != Some(tile.hwnd)
+                        && !is_enlarged_by_user(tile)
+                        && !window::place(tile.hwnd, target)
+                    {
                         refused.insert(tile.hwnd);
                     }
                 }
@@ -185,7 +294,23 @@ impl Tiler {
             tiles.retain(|tile| !refused.contains(&tile.hwnd));
             self.refused.extend(refused);
         }
+        self.workspaces.insert(workspace, tiles);
     }
+}
+
+/// Visible windows of each monitor, in layout order, with the work area of the monitor.
+fn by_monitor(tiles: &[Tile]) -> Vec<(Rect, Vec<Tile>)> {
+    let mut monitors: Vec<(Rect, Vec<Tile>)> = Vec::new();
+    for tile in tiles.iter().filter(|tile| window::is_shown(tile.hwnd)) {
+        let Some(area) = window::work_area(tile.hwnd) else {
+            continue;
+        };
+        match monitors.iter_mut().find(|(other, _)| *other == area) {
+            Some((_, tiles)) => tiles.push(*tile),
+            None => monitors.push((area, vec![*tile])),
+        }
+    }
+    monitors
 }
 
 /// Maximized or in full screen. The window keeps its place for when it comes back.

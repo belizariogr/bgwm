@@ -57,7 +57,9 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 - [ ] Close or minimize a window: the others take its space. Restore it: it returns to the same place.
 - [ ] Open a program that starts maximized: it is tiled.
 - [ ] Maximize a tile, open another window, restore the first: it returns to its place. Same with full screen (F11).
-- [ ] Drag or resize a tile with the mouse: it returns to its place when released.
+- [ ] Two tiles side by side: drag the edge between them, from either one. The other follows during the drag, and the sizes stay after switching workspaces or minimizing and restoring.
+- [ ] Three tiles: same with the edge between the two stacked ones, and with a corner. Esc during the drag undoes it.
+- [ ] Drag an edge next to the border of the screen, or move a tile by its title: it returns to its place when released.
 - [ ] Change both values of **Spacing** and save: the open windows move at once, with the same space on every side and between windows. With 0 they touch each other and the edges.
 - [ ] With spacing, open a new window: it appears in its place without a jump.
 - [ ] Dialogs (e.g. Save as, file properties) and the BGWM settings window are not tiled.

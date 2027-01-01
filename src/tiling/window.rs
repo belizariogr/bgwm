@@ -128,6 +128,11 @@ pub fn place(hwnd: isize, target: Rect) -> bool {
     }
 }
 
+/// The part of the window that is visible.
+pub fn visible_bounds(hwnd: isize) -> Option<Rect> {
+    bounds(handle(hwnd)).map(|(_, visible)| visible)
+}
+
 /// The window's rectangle and the part of it that is visible.
 fn bounds(window: HWND) -> Option<(Rect, Rect)> {
     let (mut outer, mut visible) = (RECT::default(), RECT::default());

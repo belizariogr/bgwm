@@ -33,6 +33,13 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - **Outer spacing around the block and inner spacing between windows** (user). One pair for all
   workspaces, 8 pixels by default and at most 100, in real pixels on every monitor, not scaled.
   Each takes at most a quarter of the length it is taken from, so that no tile disappears.
+- **Resizing a tile with the mouse resizes its neighbors, during the drag** (user). Each split keeps the
+  share of its first window, 10 to 90%. The dragged window is left to the user and goes to its exact
+  place when released. Windows nested in the other half keep their shares.
+- **Shares belong to the position in the layout, per workspace and monitor**, not to the window. They
+  last until the workspace has no windows, becomes floating or its work area changes, and are
+  not saved to disk.
+- **Neighbors follow at most every 15 ms**, or slow programs would fall behind the mouse.
 - **New windows go last.** When a workspace is tiled for the first time, the last used goes first.
 - **Minimized, maximized and full screen windows keep their place in the order.** The space of a
   minimized one is shared by the others. A maximized or full screen one is left alone until restored.

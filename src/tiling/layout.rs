@@ -30,16 +30,89 @@ fn fitting(spacing: u32, length: i32) -> i32 {
         .min(length.max(0) / 4)
 }
 
-/// Where the first half ends and the second one starts.
-fn halves(start: i32, end: i32, spacing: u32) -> (i32, i32) {
+/// Part of a split that goes to its first window. `shares` may hold fewer than there are splits.
+const HALF: f64 = 0.5;
+/// Leaves something of both windows to grab with the mouse.
+const SMALLEST_SHARE: f64 = 0.1;
+
+fn share(shares: &[f64], index: usize) -> f64 {
+    shares.get(index).copied().unwrap_or(HALF)
+}
+
+/// Where the first part ends and the second one starts.
+fn parts(start: i32, end: i32, spacing: u32, share: f64) -> (i32, i32) {
     let gap = fitting(spacing, end - start);
-    let middle = start + (end - start - gap) / 2;
+    let middle = start + (f64::from(end - start - gap) * share).round() as i32;
     (middle, middle + gap)
 }
 
-/// Fibonacci layout: every new window takes half of the last one. The first split is side by
+/// The tile of window `index` and what is left for the next ones.
+fn split(area: Rect, index: usize, spacing: TilingSpacing, shares: &[f64]) -> (Rect, Rect) {
+    let (mut tile, mut rest) = (area, area);
+    let share = share(shares, index);
+    if is_side_by_side(index) {
+        (tile.right, rest.left) = parts(area.left, area.right, spacing.inner, share);
+    } else {
+        (tile.bottom, rest.top) = parts(area.top, area.bottom, spacing.inner, share);
+    }
+    (tile, rest)
+}
+
+fn is_side_by_side(index: usize) -> bool {
+    index % 2 == 0
+}
+
+/// Changes the shares after the user moved edges of window `index` from `from` to `to`. Returns
+/// false if the window was moved instead of resized.
+pub fn resize(
+    area: Rect,
+    count: usize,
+    spacing: TilingSpacing,
+    shares: &mut Vec<f64>,
+    index: usize,
+    (from, to): (Rect, Rect),
+) -> bool {
+    let horizontal = (from.left != to.left, from.right != to.right);
+    let vertical = (from.top != to.top, from.bottom != to.bottom);
+    if horizontal == (true, true) || vertical == (true, true) {
+        return false;
+    }
+    for (side_by_side, moved) in [(true, horizontal), (false, vertical)] {
+        if moved == (false, false) {
+            continue;
+        }
+        // The split before the window holds its left or top edge. Its own split holds the
+        // opposite edge, which must stay where it is when the first one changes.
+        let before = (0..index)
+            .rev()
+            .find(|split| is_side_by_side(*split) == side_by_side);
+        let own = (is_side_by_side(index) == side_by_side && index + 1 < count).then_some(index);
+        for (changed, ends_at_edge) in [(before.filter(|_| moved.0), false), (own, true)] {
+            let Some(changed) = changed else { continue };
+            let rest = (0..changed).fold(area.shrink(spacing.outer), |rest, index| {
+                split(rest, index, spacing, shares).1
+            });
+            let (start, end, edge) = match (side_by_side, ends_at_edge) {
+                (true, true) => (rest.left, rest.right, to.right),
+                (true, false) => (rest.left, rest.right, to.left),
+                (false, true) => (rest.top, rest.bottom, to.bottom),
+                (false, false) => (rest.top, rest.bottom, to.top),
+            };
+            let gap = fitting(spacing.inner, end - start);
+            let first = if ends_at_edge { edge } else { edge - gap } - start;
+            let share = f64::from(first) / f64::from((end - start - gap).max(1));
+            if shares.len() <= changed {
+                shares.resize(changed + 1, HALF);
+            }
+            shares[changed] = share.clamp(SMALLEST_SHARE, 1.0 - SMALLEST_SHARE);
+        }
+    }
+    true
+}
+
+/// Fibonacci layout: every new window takes a part of the last one. The first split is side by
 /// side, the next one above and below, and so on, always towards the bottom right corner.
-pub fn fibonacci(area: Rect, count: usize, spacing: TilingSpacing) -> Vec<Rect> {
+pub fn fibonacci(area: Rect, count: usize, spacing: TilingSpacing, shares: &[f64]) -> Vec<Rect> {
     let mut tiles = Vec::with_capacity(count);
     let mut rest = area.shrink(spacing.outer);
     for index in 0..count {
@@ -47,13 +120,9 @@ pub fn fibonacci(area: Rect, count: usize, spacing: TilingSpacing) -> Vec<Rect> 
             tiles.push(rest);
             break;
         }
-        let mut tile = rest;
-        if index % 2 == 0 {
-            (tile.right, rest.left) = halves(rest.left, rest.right, spacing.inner);
-        } else {
-            (tile.bottom, rest.top) = halves(rest.top, rest.bottom, spacing.inner);
-        }
+        let (tile, next) = split(rest, index, spacing, shares);
         tiles.push(tile);
+        rest = next;
     }
     tiles
 }
@@ -74,15 +143,105 @@ mod tests {
     const SCREEN: Rect = rect(0, 0, 1600, 800);
     const NO_SPACING: TilingSpacing = TilingSpacing { outer: 0, inner: 0 };
 
+    const SPACING: TilingSpacing = TilingSpacing {
+        outer: 10,
+        inner: 20,
+    };
+
+    /// Moves the edges of one window with the mouse and returns the new tiles.
+    fn resized(count: usize, index: usize, change: impl Fn(&mut Rect)) -> Vec<Rect> {
+        let from = fibonacci(SCREEN, count, SPACING, &[])[index];
+        let mut to = from;
+        change(&mut to);
+        let mut shares = Vec::new();
+        assert!(resize(
+            SCREEN,
+            count,
+            SPACING,
+            &mut shares,
+            index,
+            (from, to)
+        ));
+        fibonacci(SCREEN, count, SPACING, &shares)
+    }
+
+    #[test]
+    fn neighbor_follows_from_both_sides() {
+        let expected = [rect(10, 10, 1000, 790), rect(1020, 10, 1590, 790)];
+        assert_eq!(resized(2, 0, |r| r.right = 1000), expected);
+        assert_eq!(resized(2, 1, |r| r.left = 1020), expected);
+    }
+
+    #[test]
+    fn neighbor_follows_above_and_below() {
+        let expected = [
+            rect(10, 10, 790, 790),
+            rect(810, 10, 1590, 200),
+            rect(810, 220, 1590, 790),
+        ];
+        assert_eq!(resized(3, 1, |r| r.bottom = 200), expected);
+        assert_eq!(resized(3, 2, |r| r.top = 220), expected);
+    }
+
+    #[test]
+    fn a_corner_changes_both_directions() {
+        let tiles = resized(3, 2, |r| (r.left, r.top) = (600, 300));
+        assert_eq!(
+            tiles,
+            [
+                rect(10, 10, 580, 790),
+                rect(600, 10, 1590, 280),
+                rect(600, 300, 1590, 790)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_opposite_edge_stays() {
+        let before = fibonacci(SCREEN, 4, SPACING, &[])[2];
+        let after = resized(4, 2, |r| r.left = 600)[2];
+        assert_eq!(
+            after,
+            Rect {
+                left: 600,
+                ..before
+            }
+        );
+    }
+
+    #[test]
+    fn edges_of_the_screen_do_not_move_and_no_window_disappears() {
+        assert_eq!(
+            resized(2, 1, |r| r.right = 1200),
+            fibonacci(SCREEN, 2, SPACING, &[])
+        );
+        for right in [-500, 5000] {
+            for tile in resized(2, 0, |r| r.right = right) {
+                assert!(tile.right - tile.left > 100, "{tile:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn moving_a_window_is_not_resizing() {
+        let (from, to) = (rect(0, 0, 800, 800), rect(50, 0, 850, 800));
+        let mut shares = Vec::new();
+        assert!(!resize(SCREEN, 2, SPACING, &mut shares, 0, (from, to)));
+        assert!(shares.is_empty());
+    }
+
     #[test]
     fn spacing_around_the_block_and_between_windows() {
         let spacing = TilingSpacing {
             outer: 10,
             inner: 20,
         };
-        assert_eq!(fibonacci(SCREEN, 1, spacing), [rect(10, 10, 1590, 790)]);
         assert_eq!(
-            fibonacci(SCREEN, 3, spacing),
+            fibonacci(SCREEN, 1, spacing, &[]),
+            [rect(10, 10, 1590, 790)]
+        );
+        assert_eq!(
+            fibonacci(SCREEN, 3, spacing, &[]),
             [
                 rect(10, 10, 790, 790),
                 rect(810, 10, 1590, 390),
@@ -97,25 +256,25 @@ mod tests {
             outer: u32::MAX,
             inner: u32::MAX,
         };
-        for tile in fibonacci(SCREEN, 8, spacing) {
+        for tile in fibonacci(SCREEN, 8, spacing, &[]) {
             assert!(tile.right > tile.left && tile.bottom > tile.top, "{tile:?}");
         }
     }
 
     #[test]
     fn no_windows_no_tiles() {
-        assert!(fibonacci(SCREEN, 0, NO_SPACING).is_empty());
+        assert!(fibonacci(SCREEN, 0, NO_SPACING, &[]).is_empty());
     }
 
     #[test]
     fn one_window_takes_everything() {
-        assert_eq!(fibonacci(SCREEN, 1, NO_SPACING), [SCREEN]);
+        assert_eq!(fibonacci(SCREEN, 1, NO_SPACING, &[]), [SCREEN]);
     }
 
     #[test]
     fn second_window_takes_the_right_half() {
         assert_eq!(
-            fibonacci(SCREEN, 2, NO_SPACING),
+            fibonacci(SCREEN, 2, NO_SPACING, &[]),
             [rect(0, 0, 800, 800), rect(800, 0, 1600, 800)]
         );
     }
@@ -123,7 +282,7 @@ mod tests {
     #[test]
     fn third_window_splits_the_second_column() {
         assert_eq!(
-            fibonacci(SCREEN, 3, NO_SPACING),
+            fibonacci(SCREEN, 3, NO_SPACING, &[]),
             [
                 rect(0, 0, 800, 800),
                 rect(800, 0, 1600, 400),
@@ -134,7 +293,7 @@ mod tests {
 
     #[test]
     fn fourth_window_splits_the_third_side_by_side() {
-        let tiles = fibonacci(SCREEN, 4, NO_SPACING);
+        let tiles = fibonacci(SCREEN, 4, NO_SPACING, &[]);
         assert_eq!(tiles[2], rect(800, 400, 1200, 800));
         assert_eq!(tiles[3], rect(1200, 400, 1600, 800));
     }
@@ -144,7 +303,7 @@ mod tests {
         let area = rect(-1367, -51, 0, 718);
         let size = |r: &Rect| i64::from(r.right - r.left) * i64::from(r.bottom - r.top);
         for count in 1..8 {
-            let tiles = fibonacci(area, count, NO_SPACING);
+            let tiles = fibonacci(area, count, NO_SPACING, &[]);
             assert_eq!(tiles.len(), count);
             assert_eq!(tiles.iter().map(size).sum::<i64>(), size(&area));
         }

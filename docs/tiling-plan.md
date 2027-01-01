@@ -65,16 +65,15 @@ user rejected that flicker.
 ### Step 6: move with the mouse
 
 - Required: dragging a window onto another swaps the two.
-- Suggested: on `EVENT_SYSTEM_MOVESIZEEND`, find the tile under the cursor. Today every drag ends with
-  the window back in its place. Tell a drag from a resize, which must not swap. Do not arrange
-  while a drag is going on, which needs `EVENT_SYSTEM_MOVESIZESTART`.
+- Suggested: on `EVENT_SYSTEM_MOVESIZEEND`, find the tile under the cursor. Today moving a window
+  ends with it back in its place. `layout::resize` already tells a resize, which must not swap, and
+  `Tiler::drag_ended` is where the swap belongs.
 
 ### Step 7: resize with hotkeys
 
 - Required: hotkeys to grow and shrink windows.
-- Suggested: give each split a ratio, 50% by default, with limits, per workspace and monitor.
-  `fibonacci` then takes the ratios. Decide what they become when windows open and close, and
-  whether resizing with the mouse changes them too.
+- Each split already has a share that resizing with the mouse changes (`Tiler::shares`).
+- Suggested: reuse `layout::resize`, moving the edge that the window shares with a neighbor.
 
 ## Building
 

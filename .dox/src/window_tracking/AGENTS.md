@@ -29,6 +29,8 @@ windows that appear and go away.
 - **Maximizing and restoring are found through location changes**, as they have no event of their
   own. Location changes come in large numbers, so the callback only compares one flag.
 
+- **Steps of a movement are reported only between the start and the end of a drag by the user.**
+
 ## Work Guidance
 
 - Windows sends the same events for carets, scroll bars and child windows. Check the object id

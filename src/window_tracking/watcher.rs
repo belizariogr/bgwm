@@ -10,7 +10,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, IsZoomed, CHILDID_SELF, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_CREATE,
     EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW,
     EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-    EVENT_SYSTEM_MOVESIZEEND, GWL_STYLE, OBJID_WINDOW, WINEVENT_OUTOFCONTEXT, WS_CHILD,
+    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZESTART, GWL_STYLE, OBJID_WINDOW,
+    WINEVENT_OUTOFCONTEXT, WS_CHILD,
 };
 
 use super::{
@@ -32,8 +33,17 @@ pub enum AppWindowEvent {
         pid: Option<u32>,
         hwnd: isize,
     },
-    /// A top-level window, main or not, was hidden, minimized, maximized, restored or moved by
-    /// the user, or its workspace was shown or left.
+    /// The user started to move or resize a top-level window with the mouse or the keyboard.
+    WindowDragStarted {
+        hwnd: isize,
+    },
+    /// That window changed. Comes for every step.
+    WindowDragged,
+    WindowDragEnded {
+        hwnd: isize,
+    },
+    /// A top-level window, main or not, was hidden, minimized, maximized or restored, or its
+    /// workspace was shown or left.
     WindowChanged {
         hwnd: isize,
     },
@@ -44,7 +54,7 @@ const EVENTS: [(u32, u32); 5] = [
     (EVENT_OBJECT_CREATE, EVENT_OBJECT_HIDE),
     (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
     (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
-    (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+    (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
     (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
 ];
 
@@ -88,6 +98,8 @@ struct Sink {
     maximized: HashSet<isize>,
     /// Main windows that were created and not shown yet.
     opening: HashSet<isize>,
+    /// The window that the user is moving or resizing.
+    dragged: Option<isize>,
 }
 
 thread_local! {
@@ -103,6 +115,7 @@ fn run_winevent_thread(
         wake,
         maximized: HashSet::new(),
         opening: HashSet::new(),
+        dragged: None,
     }));
 
     let mut hooks = Vec::new();
@@ -211,6 +224,20 @@ impl Sink {
                 };
                 if changed && is_top_level(window) {
                     self.send(AppWindowEvent::WindowChanged { hwnd });
+                }
+                if self.dragged == Some(hwnd) {
+                    self.send(AppWindowEvent::WindowDragged);
+                }
+            }
+            EVENT_SYSTEM_MOVESIZESTART => {
+                if is_top_level(window) {
+                    self.dragged = Some(hwnd);
+                    self.send(AppWindowEvent::WindowDragStarted { hwnd });
+                }
+            }
+            EVENT_SYSTEM_MOVESIZEEND => {
+                if self.dragged.take_if(|dragged| *dragged == hwnd).is_some() {
+                    self.send(AppWindowEvent::WindowDragEnded { hwnd });
                 }
             }
             _ => {
