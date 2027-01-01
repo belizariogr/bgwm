@@ -43,6 +43,7 @@ Run on **Windows 10 or 11** after building with `cargo run --release`.
 
 ## Settings
 
+- [ ] Every tab, in a wide window and in the narrowest one: all blocks have the same width and margins, rows reach both sides, and no button is cut off.
 - [ ] Desktop count matches Windows virtual desktop count after **Refresh desktop count**.
 - [ ] Editing hotkeys and clicking **Save & Apply** persists to `%USERPROFILE%\.config\bgwm\config.json`.
 - [ ] New hotkeys work without restarting the app.

@@ -14,35 +14,32 @@ use windows::core::PCWSTR;
 use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 
 pub const SETTINGS_WINDOW_TITLE: &str = "BGWM Settings";
-const APP_RULE_WORKSPACE_WIDTH: f32 = 150.0;
+/// Around the cards, and the sides of the header and the footer.
+const PAGE_MARGIN: i8 = 24;
+const CARD_GAP: f32 = 16.0;
+const CARD_PADDING: i8 = 18;
+/// Less, as the title is centered in a row of `CONTROL_HEIGHT`.
+const CARD_TITLE_PADDING: i8 = 12;
+const CARD_CONTENT_GAP: f32 = 10.0;
+/// Above and below the line under the title.
+const CARD_SEPARATOR_GAP: f32 = 12.0;
+/// Of fields, lists and buttons in cards.
+const CONTROL_HEIGHT: f32 = 30.0;
+const TABLE_ROW_HEIGHT: f32 = 44.0;
+/// Left and right of the contents.
+const TABLE_ROW_PADDING: f32 = 10.0;
+const LABEL_MAX_WIDTH: f32 = 240.0;
+const SLIDER_VALUE_WIDTH: f32 = 70.0;
+const APP_RULE_WORKSPACE_WIDTH: f32 = 90.0;
 const APP_RULE_HOTKEY_WIDTH: f32 = 150.0;
-const APP_RULE_LAYOUT_WIDTH: f32 = 96.0;
-const APP_RULE_REMOVE_WIDTH: f32 = 44.0;
-const APP_RULE_BROWSE_WIDTH: f32 = 32.0;
-const APP_RULE_ROW_COLUMNS: f32 = 6.0;
-/// Height of input controls inside an app-rule row.
-const APP_RULE_FIELD_HEIGHT: f32 = 26.0;
-/// Shared row height for the Hotkeys and App rules grids so both tabs match.
-const GRID_ROW_HEIGHT: f32 = 44.0;
-/// Taller row so the delete button fits comfortably.
-const APP_RULE_ROW_HEIGHT: f32 = GRID_ROW_HEIGHT;
-/// Square size of the trash/delete button.
-const APP_RULE_DELETE_BUTTON_SIZE: f32 = 30.0;
+const APP_RULE_LAYOUT_WIDTH: f32 = 110.0;
 const APP_RULE_BROWSE_BUTTON_PADDING: Vec2 = Vec2::new(6.0, 3.0);
-/// Gap between the delete button and the right edge of the row.
-const APP_RULE_DELETE_TRAILING_PAD: f32 = 6.0;
 const EXECUTABLE_PICKER_POPUP_WIDTH: f32 = 250.0;
 const WINDOW_PICKER_DEFAULT_SIZE: Vec2 = Vec2::new(520.0, 420.0);
 const WINDOW_PICKER_MAX_HEIGHT_RATIO: f32 = 0.75;
 const WINDOW_PICKER_MIN_LIST_HEIGHT: f32 = 160.0;
 const WINDOW_PICKER_NON_LIST_HEIGHT: f32 = 120.0;
 const WINDOW_PICKER_ITEM_HEIGHT: f32 = 52.0;
-const HOTKEY_WORKSPACE_WIDTH: f32 = 200.0;
-const HOTKEY_ROW_COLUMNS: f32 = 5.0;
-/// Width reserved for the per-workspace tray-icon selector column.
-const HOTKEY_ICON_WIDTH: f32 = 56.0;
-/// Square size of the workspace tray-icon selector button (matches delete).
-const HOTKEY_ICON_BUTTON_SIZE: f32 = 30.0;
 /// Icon picker popup dimensions and grid metrics.
 const ICON_PICKER_DEFAULT_SIZE: Vec2 = Vec2::new(380.0, 440.0);
 const ICON_PICKER_MAX_WIDTH: f32 = 520.0;
@@ -50,16 +47,6 @@ const ICON_PICKER_CELL_SIZE: f32 = 40.0;
 const ICON_PICKER_CELL_SPACING: f32 = 6.0;
 /// Width reserved for the vertical scrollbar so the rightmost cell isn't clipped.
 const ICON_PICKER_SCROLLBAR_ALLOWANCE: f32 = 18.0;
-const HOTKEY_ROW_VERTICAL_PADDING: i8 = 10;
-/// Width reserved for the per-workspace delete button column.
-const HOTKEY_DELETE_WIDTH: f32 = 64.0;
-/// Square size of the workspace delete (trash) button.
-const HOTKEY_DELETE_BUTTON_SIZE: f32 = 30.0;
-/// Gap between the delete button and the right edge of the row.
-const HOTKEY_DELETE_TRAILING_PAD: f32 = 6.0;
-const HEADER_ACTION_TRAILING_MARGIN: f32 = 8.0;
-/// Vertical nudge for Switch/Move text fields within their row (pixels; negative = up, positive = down).
-const HOTKEY_BINDING_FIELD_Y_OFFSET: f32 = -1.0;
 
 mod executable_picker;
 
@@ -166,20 +153,23 @@ impl eframe::App for SettingsApp {
                     .show(ui, |ui| {
                         ui.set_min_size(viewport);
                         egui::Frame::new()
-                            .inner_margin(Margin::symmetric(24, 20))
-                            .show(ui, |ui| match self.active_tab {
-                                SettingsTab::General => self.draw_general_tab(ui),
-                                SettingsTab::Hotkeys => {
-                                    self.draw_hotkeys_tab(ui);
-                                    self.draw_window_hotkeys(ui);
+                            .inner_margin(Margin::same(PAGE_MARGIN))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = CARD_GAP;
+                                match self.active_tab {
+                                    SettingsTab::General => self.draw_general_tab(ui),
+                                    SettingsTab::Hotkeys => {
+                                        self.draw_hotkeys_tab(ui);
+                                        self.draw_window_hotkeys(ui);
+                                    }
+                                    SettingsTab::KeyRemaps => self.draw_key_remaps(ui),
+                                    SettingsTab::Tiling => {
+                                        self.draw_tiling_tab(ui);
+                                        self.draw_tiling_spacing(ui);
+                                        self.draw_first_window_only(ui);
+                                    }
+                                    SettingsTab::AppRules => self.draw_app_rules_tab(ui),
                                 }
-                                SettingsTab::KeyRemaps => self.draw_key_remaps(ui),
-                                SettingsTab::Tiling => {
-                                    self.draw_tiling_tab(ui);
-                                    self.draw_tiling_spacing(ui);
-                                    self.draw_first_window_only(ui);
-                                }
-                                SettingsTab::AppRules => self.draw_app_rules_tab(ui),
                             });
                     });
             });
@@ -224,7 +214,7 @@ impl SettingsApp {
             )
             .show(ctx, |ui| {
                 egui::Frame::new()
-                    .inner_margin(Margin::symmetric(24, 0))
+                    .inner_margin(Margin::symmetric(PAGE_MARGIN, 0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
@@ -283,6 +273,7 @@ impl SettingsApp {
     fn draw_tab_bar(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.horizontal(|ui| {
+            ui.add_space(f32::from(PAGE_MARGIN));
             tab_button(ui, &mut self.active_tab, SettingsTab::General, "General");
             tab_button(ui, &mut self.active_tab, SettingsTab::Hotkeys, "Hotkeys");
             tab_button(
@@ -357,8 +348,7 @@ impl SettingsApp {
                 self.config.auto_update = auto_update;
             }
 
-            ui.add_space(10.0);
-            if ui.button("Check for updates now").clicked() {
+            if secondary_button(ui, "Check for updates now").clicked() {
                 crate::updater::force_check();
                 self.status = Some("Checking for updates…".into());
                 self.error = None;
@@ -374,26 +364,16 @@ impl SettingsApp {
                 "Show a border around the active window",
             );
             ui.add_enabled_ui(settings.border, |ui| {
-                egui::Grid::new("active_border_grid")
-                    .num_columns(2)
-                    .min_col_width(HOTKEY_WORKSPACE_WIDTH)
-                    .min_row_height(GRID_ROW_HEIGHT)
-                    .show(ui, |ui| {
-                        ui.label(RichText::new("Color").color(Color32::WHITE));
-                        ui.color_edit_button_srgb(&mut settings.border_color);
-                        ui.end_row();
-                        ui.label(RichText::new("Width").color(Color32::WHITE));
-                        ui.add(
-                            egui::Slider::new(
-                                &mut settings.border_width,
-                                1..=ActiveWindowSettings::MAX_BORDER_WIDTH,
-                            )
-                            .suffix(" px"),
-                        );
-                        ui.end_row();
-                    });
+                let label = label_width(ui);
+                table_row(ui, false, |ui| {
+                    label_cell(ui, label, "Color");
+                    ui.color_edit_button_srgb(&mut settings.border_color);
+                });
+                table_row(ui, false, |ui| {
+                    let range = 1..=ActiveWindowSettings::MAX_BORDER_WIDTH;
+                    slider_cells(ui, "Width", &mut settings.border_width, range);
+                });
             });
-            ui.add_space(6.0);
             ui.checkbox(
                 &mut settings.focus_follows_mouse,
                 "Activate the window that the mouse enters",
@@ -409,210 +389,91 @@ impl SettingsApp {
     fn draw_hotkeys_tab(&mut self, ui: &mut egui::Ui) {
         let can_add = self.workspace_count < virtual_desktop::MAX_WORKSPACES;
         let mut add_clicked = false;
+        let mut workspace_to_remove = None;
         section_card_with_action(
             ui,
             "Workspace hotkeys",
             "Switch jumps to a desktop. Move relocates the focused window and switches to it.",
             |ui| {
-                let response = ui
-                    .add_enabled(
-                        can_add,
-                        egui::Button::new(
-                            RichText::new("+ Add workspace").strong().color(if can_add {
-                                Color32::WHITE
-                            } else {
-                                TEXT_MUTED
-                            }),
-                        )
-                        .fill(SURFACE_ELEVATED)
-                        .stroke(Stroke::new(1.0, BORDER)),
-                    )
-                    .on_hover_text("Create a new virtual desktop");
-                if response.clicked() {
-                    add_clicked = true;
-                }
+                add_clicked = ui
+                    .add_enabled_ui(can_add, |ui| secondary_button(ui, "+ Add workspace"))
+                    .inner
+                    .on_hover_text("Create a new virtual desktop")
+                    .clicked();
             },
             |ui| {
-                let row_width = ui.available_width();
-                let item_spacing = ui.spacing().item_spacing.x;
-                let row_height = GRID_ROW_HEIGHT;
-                let binding_width = hotkey_binding_width(row_width, item_spacing);
-                let can_remove =
-                    self.workspace_count.max(WORKSPACE_INDEX_BASE) > WORKSPACE_INDEX_BASE;
+                let label = label_width(ui);
+                let fixed = [label, CONTROL_HEIGHT, CONTROL_HEIGHT];
+                let field = remaining_width(ui, &fixed, 2);
+                let workspaces =
+                    WORKSPACE_INDEX_BASE..=self.workspace_count.max(WORKSPACE_INDEX_BASE);
+                let can_remove = *workspaces.end() > WORKSPACE_INDEX_BASE;
 
-                let mut workspace_to_remove = None;
-                let mut icon_picker_open_for = None;
-
-                egui::Grid::new("workspace_hotkeys_grid_v2")
-                    .num_columns(5)
-                    .spacing([item_spacing, 4.0])
-                    .min_col_width(0.0)
-                    .min_row_height(row_height)
-                    .striped(true)
-                    .show(ui, |ui| {
-                        hotkey_grid_cell(ui, [HOTKEY_WORKSPACE_WIDTH, row_height], |ui| {
-                            ui.label(column_header("Workspace"));
+                table_row(ui, false, |ui| {
+                    header_cell(ui, label, "Workspace");
+                    header_cell(ui, field, "Switch");
+                    header_cell(ui, field, "Move");
+                    header_cell(ui, CONTROL_HEIGHT, "Icon");
+                });
+                for ws in workspaces {
+                    let key = ws.to_string();
+                    table_row(ui, is_striped(ws - WORKSPACE_INDEX_BASE), |ui| {
+                        label_cell(ui, label, &format!("Workspace {ws}"));
+                        for (hotkeys, hint) in [
+                            (&mut self.config.switch_hotkeys, "e.g. Win+2"),
+                            (&mut self.config.move_hotkeys, "e.g. Win+Shift+2"),
+                        ] {
+                            let mut text = hotkeys.get(&key).cloned().unwrap_or_default();
+                            if text_field(ui, field, &mut text, hint).changed() {
+                                if text.trim().is_empty() {
+                                    hotkeys.remove(&key);
+                                } else {
+                                    hotkeys.insert(key.clone(), text);
+                                }
+                            }
+                        }
+                        let icon = self
+                            .config
+                            .workspace_icons
+                            .get(&key)
+                            .map(|s| s.trim())
+                            .filter(|s| !s.is_empty())
+                            .and_then(crate::font_icons::resolve);
+                        let size = Vec2::splat(CONTROL_HEIGHT);
+                        let response = table_cell(ui, CONTROL_HEIGHT, |ui| {
+                            ui.spacing_mut().button_padding = Vec2::ZERO;
+                            workspace_icon_button(ui, size, ws, icon)
                         });
-                        hotkey_grid_cell(ui, [binding_width, row_height], |ui| {
-                            ui.label(column_header("Switch"));
-                        });
-                        hotkey_grid_cell(ui, [binding_width, row_height], |ui| {
-                            ui.label(column_header("Move"));
-                        });
-                        hotkey_grid_cell(ui, [HOTKEY_ICON_WIDTH, row_height], |ui| {
-                            ui.with_layout(
-                                egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                                |ui| {
-                                    ui.label(column_header("Icon"));
-                                },
-                            );
-                        });
-                        hotkey_grid_cell(ui, [HOTKEY_DELETE_WIDTH, row_height], |ui| {
-                            ui.label(column_header(""));
-                        });
-                        ui.end_row();
-
-                        for ws in
-                            WORKSPACE_INDEX_BASE..=self.workspace_count.max(WORKSPACE_INDEX_BASE)
-                        {
-                            let key = ws.to_string();
-
-                            hotkey_grid_cell(ui, [HOTKEY_WORKSPACE_WIDTH, row_height], |ui| {
-                                ui.label(
-                                    RichText::new(format!("Workspace {ws}")).color(Color32::WHITE),
-                                );
-                            });
-
-                            let switch_binding = self
-                                .config
-                                .switch_hotkeys
-                                .get(&key)
-                                .cloned()
-                                .unwrap_or_default();
-                            hotkey_binding_field(
-                                ui,
-                                binding_width,
-                                row_height,
-                                switch_binding,
-                                "e.g. Win+2",
-                                |text| {
-                                    if text.trim().is_empty() {
-                                        self.config.switch_hotkeys.remove(&key);
-                                    } else {
-                                        self.config.switch_hotkeys.insert(key.clone(), text);
-                                    }
-                                },
-                            );
-
-                            let move_binding = self
-                                .config
-                                .move_hotkeys
-                                .get(&key)
-                                .cloned()
-                                .unwrap_or_default();
-                            hotkey_binding_field(
-                                ui,
-                                binding_width,
-                                row_height,
-                                move_binding,
-                                "e.g. Win+Shift+2",
-                                |text| {
-                                    if text.trim().is_empty() {
-                                        self.config.move_hotkeys.remove(&key);
-                                    } else {
-                                        self.config.move_hotkeys.insert(key.clone(), text);
-                                    }
-                                },
-                            );
-
-                            let icon_ref = self
-                                .config
-                                .workspace_icons
-                                .get(&key)
-                                .map(|s| s.trim())
-                                .filter(|s| !s.is_empty())
-                                .and_then(crate::font_icons::resolve);
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(HOTKEY_ICON_WIDTH, row_height),
-                                egui::Layout::left_to_right(egui::Align::Center),
-                                |ui| {
-                                    let pad = (HOTKEY_ICON_WIDTH - HOTKEY_ICON_BUTTON_SIZE) * 0.5;
-                                    ui.add_space(pad.max(0.0));
-                                    if workspace_icon_button(
-                                        ui,
-                                        Vec2::splat(HOTKEY_ICON_BUTTON_SIZE),
-                                        ws,
-                                        icon_ref,
-                                    )
-                                    .clicked()
-                                    {
-                                        icon_picker_open_for = Some(ws);
-                                    }
-                                },
-                            );
-
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(HOTKEY_DELETE_WIDTH, row_height),
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.add_space(HOTKEY_DELETE_TRAILING_PAD);
-                                    let button = egui::Button::new(
-                                        RichText::new("\u{1F5D1}")
-                                            .size(16.0)
-                                            .color(if can_remove { ERROR } else { TEXT_MUTED }),
-                                    )
-                                    .fill(Color32::TRANSPARENT)
-                                    .stroke(Stroke::new(1.0, BORDER));
-                                    let response = ui
-                                        .add_enabled(
-                                            can_remove,
-                                            button.min_size(Vec2::splat(HOTKEY_DELETE_BUTTON_SIZE)),
-                                        )
-                                        .on_hover_text("Delete workspace");
-                                    if response.clicked() {
-                                        workspace_to_remove = Some(ws);
-                                    }
-                                },
-                            );
-
-                            ui.end_row();
+                        if response.clicked() {
+                            self.icon_picker_workspace = Some(ws);
+                            self.icon_search.clear();
+                        }
+                        if delete_button(ui, can_remove, "Delete workspace") {
+                            workspace_to_remove = Some(ws);
                         }
                     });
-
-                if let Some(ws) = icon_picker_open_for {
-                    self.icon_picker_workspace = Some(ws);
-                    self.icon_search.clear();
-                }
-
-                if let Some(ws) = workspace_to_remove {
-                    match virtual_desktop::remove_workspace(ws) {
-                        Ok(()) => {
-                            self.workspace_count =
-                                virtual_desktop::workspace_count().unwrap_or(self.workspace_count);
-                            self.status = Some(format!("Removed workspace {ws}"));
-                            self.error = None;
-                        }
-                        Err(e) => {
-                            self.error = Some(e.to_string());
-                            self.status = None;
-                        }
-                    }
                 }
             },
         );
 
-        if add_clicked {
-            match virtual_desktop::add_workspace_without_switch() {
-                Ok(index) => {
-                    self.workspace_count =
-                        virtual_desktop::workspace_count().unwrap_or(self.workspace_count);
-                    self.status = Some(format!("Added workspace {index}"));
-                    self.error = None;
-                }
-                Err(e) => {
-                    self.error = Some(e.to_string());
-                    self.status = None;
-                }
+        let result = if let Some(ws) = workspace_to_remove {
+            virtual_desktop::remove_workspace(ws).map(|()| format!("Removed workspace {ws}"))
+        } else if add_clicked {
+            virtual_desktop::add_workspace_without_switch()
+                .map(|index| format!("Added workspace {index}"))
+        } else {
+            return;
+        };
+        match result {
+            Ok(status) => {
+                self.workspace_count =
+                    virtual_desktop::workspace_count().unwrap_or(self.workspace_count);
+                self.status = Some(status);
+                self.error = None;
+            }
+            Err(e) => {
+                self.error = Some(e.to_string());
+                self.status = None;
             }
         }
     }
@@ -623,37 +484,19 @@ impl SettingsApp {
             "Application hotkeys",
             "They act on the focused window. In floating workspaces only closing works, and Windows gets the other keys. Leave one empty to turn it off.",
             |ui| {
-                let spacing = ui.spacing().item_spacing.x;
-                let width = hotkey_binding_width(ui.available_width(), spacing);
-                egui::Grid::new("window_hotkeys_grid")
-                    .num_columns(2)
-                    .min_row_height(GRID_ROW_HEIGHT)
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for command in WindowCommand::ALL {
-                            ui.label(RichText::new(command.label()).color(Color32::WHITE));
-                            let binding = self
-                                .config
-                                .window_hotkeys
-                                .get(command.key())
-                                .cloned()
-                                .unwrap_or_default();
-                            let hint = format!("e.g. {}", command.default_hotkey());
-                            hotkey_binding_field(
-                                ui,
-                                width,
-                                GRID_ROW_HEIGHT,
-                                binding,
-                                &hint,
-                                |text| {
-                                    self.config
-                                        .window_hotkeys
-                                        .insert(command.key().into(), text);
-                                },
-                            );
-                            ui.end_row();
+                let label = label_width(ui);
+                let field = remaining_width(ui, &[label], 1);
+                for (idx, command) in WindowCommand::ALL.into_iter().enumerate() {
+                    table_row(ui, is_striped(idx as u32), |ui| {
+                        label_cell(ui, label, command.label());
+                        let hotkeys = &mut self.config.window_hotkeys;
+                        let mut text = hotkeys.get(command.key()).cloned().unwrap_or_default();
+                        let hint = format!("e.g. {}", command.default_hotkey());
+                        if text_field(ui, field, &mut text, &hint).changed() {
+                            hotkeys.insert(command.key().into(), text);
                         }
                     });
+                }
             },
         );
     }
@@ -671,22 +514,18 @@ impl SettingsApp {
             |ui| {
                 if self.config.key_remaps.is_empty() {
                     ui.label(RichText::new("No keys are remapped.").color(TEXT_MUTED));
+                    return;
                 }
-                let spacing = ui.spacing().item_spacing.x;
-                let width = hotkey_binding_width(ui.available_width(), spacing);
+                let field = remaining_width(ui, &[CONTROL_HEIGHT], 2);
+                table_row(ui, false, |ui| {
+                    header_cell(ui, field, "Original key");
+                    header_cell(ui, field, "New key");
+                });
                 for (idx, remap) in self.config.key_remaps.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        let from = remap.from.clone();
-                        hotkey_binding_field(ui, width, GRID_ROW_HEIGHT, from, "key, e.g. Win", |text| remap.from = text);
-                        ui.label(RichText::new("to").color(TEXT_MUTED));
-                        let to = remap.to.clone();
-                        hotkey_binding_field(ui, width, GRID_ROW_HEIGHT, to, "new key, or empty to disable", |text| remap.to = text);
-                        let remove =
-                            egui::Button::new(RichText::new("\u{1F5D1}").size(16.0).color(ERROR))
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::new(1.0_f32, BORDER))
-                                .min_size(Vec2::splat(APP_RULE_DELETE_BUTTON_SIZE));
-                        if ui.add(remove).on_hover_text("Remove this remap").clicked() {
+                    table_row(ui, is_striped(idx as u32), |ui| {
+                        text_field(ui, field, &mut remap.from, "e.g. Win");
+                        text_field(ui, field, &mut remap.to, "empty: disabled");
+                        if delete_button(ui, true, "Remove this remap") {
                             remove_idx = Some(idx);
                         }
                     });
@@ -707,32 +546,21 @@ impl SettingsApp {
             "Workspace layout",
             "Tiled workspaces share the screen between their windows. In floating ones you place them.",
             |ui| {
-                egui::Grid::new("workspace_layouts_grid")
-                    .num_columns(2)
-                    .min_col_width(HOTKEY_WORKSPACE_WIDTH)
-                    .min_row_height(GRID_ROW_HEIGHT)
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for ws in
-                            WORKSPACE_INDEX_BASE..=self.workspace_count.max(WORKSPACE_INDEX_BASE)
-                        {
-                            ui.label(
-                                RichText::new(format!("Workspace {ws}")).color(Color32::WHITE),
-                            );
-                            let mut layout = self.config.workspace_layout(ws);
-                            ui.horizontal(|ui| {
-                                for (value, label) in [
-                                    (WorkspaceLayout::Floating, "Floating"),
-                                    (WorkspaceLayout::Tiled, "Tiled"),
-                                ] {
-                                    if ui.radio_value(&mut layout, value, label).changed() {
-                                        self.config.workspace_layouts.insert(ws.to_string(), value);
-                                    }
-                                }
-                            });
-                            ui.end_row();
+                let label = label_width(ui);
+                for ws in WORKSPACE_INDEX_BASE..=self.workspace_count.max(WORKSPACE_INDEX_BASE) {
+                    table_row(ui, is_striped(ws - WORKSPACE_INDEX_BASE), |ui| {
+                        label_cell(ui, label, &format!("Workspace {ws}"));
+                        let mut layout = self.config.workspace_layout(ws);
+                        for (value, text) in [
+                            (WorkspaceLayout::Floating, "Floating"),
+                            (WorkspaceLayout::Tiled, "Tiled"),
+                        ] {
+                            if ui.radio_value(&mut layout, value, text).changed() {
+                                self.config.workspace_layouts.insert(ws.to_string(), value);
+                            }
                         }
                     });
+                }
             },
         );
     }
@@ -744,20 +572,17 @@ impl SettingsApp {
             "Spacing",
             "Space left free around the windows of tiled workspaces.",
             |ui| {
-                egui::Grid::new("tiling_spacing_grid")
-                    .num_columns(2)
-                    .min_col_width(HOTKEY_WORKSPACE_WIDTH)
-                    .min_row_height(GRID_ROW_HEIGHT)
-                    .show(ui, |ui| {
-                        for (label, value) in [
-                            ("Screen edges", &mut spacing.outer),
-                            ("Between windows", &mut spacing.inner),
-                        ] {
-                            ui.label(RichText::new(label).color(Color32::WHITE));
-                            ui.add(egui::Slider::new(value, 0..=TilingSpacing::MAX).suffix(" px"));
-                            ui.end_row();
-                        }
+                for (idx, (label, value)) in [
+                    ("Screen edges", &mut spacing.outer),
+                    ("Between windows", &mut spacing.inner),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    table_row(ui, is_striped(idx as u32), |ui| {
+                        slider_cells(ui, label, value, 0..=TilingSpacing::MAX);
                     });
+                }
             },
         );
     }
@@ -779,27 +604,14 @@ impl SettingsApp {
                         RichText::new("No programs yet: all windows are tiled.").color(TEXT_MUTED),
                     );
                 }
+                let field = remaining_width(ui, &[CONTROL_HEIGHT, CONTROL_HEIGHT], 1);
                 for (idx, executable) in self.config.first_window_only.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        let spacing = ui.spacing().item_spacing.x;
-                        let buttons = 2.0 * (APP_RULE_DELETE_BUTTON_SIZE + spacing);
-                        let width = ui.available_width() - buttons - APP_RULE_DELETE_TRAILING_PAD;
-                        app_rule_centered_cell(ui, width, |ui| {
-                            ui.add_sized(
-                                [ui.available_width(), APP_RULE_FIELD_HEIGHT],
-                                egui::TextEdit::singleline(executable).hint_text("e.g. app.exe"),
-                            );
-                        });
-                        let size = Vec2::splat(APP_RULE_DELETE_BUTTON_SIZE);
-                        if let Some(action) = executable_picker_button(ui, idx, size) {
+                    table_row(ui, is_striped(idx as u32), |ui| {
+                        text_field(ui, field, executable, "e.g. app.exe");
+                        if let Some(action) = executable_picker_button(ui, idx) {
                             picker_action = Some((idx, action));
                         }
-                        let remove =
-                            egui::Button::new(RichText::new("\u{1F5D1}").size(16.0).color(ERROR))
-                                .fill(Color32::TRANSPARENT)
-                                .stroke(Stroke::new(1.0_f32, BORDER))
-                                .min_size(size);
-                        if ui.add(remove).on_hover_text("Remove program").clicked() {
+                        if delete_button(ui, true, "Remove program") {
                             remove_idx = Some(idx);
                         }
                     });
@@ -820,188 +632,93 @@ impl SettingsApp {
 
     fn draw_app_rules_tab(&mut self, ui: &mut egui::Ui) {
         let mut add_clicked = false;
+        let mut remove_idx = None;
+        let mut picker_action = None;
         section_card_with_action(
             ui,
-            "Launch routing",
+            "App rules",
             "For each program: the workspace of new windows, a launch hotkey, and whether its windows are tiled or float in tiled workspaces. Leave empty what you do not need.",
             |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("+ Add rule").strong().color(Color32::WHITE),
-                        )
-                        .fill(SURFACE_ELEVATED)
-                        .stroke(Stroke::new(1.0, BORDER)),
-                    )
-                    .on_hover_text("Add a new launch rule")
-                    .clicked()
-                {
-                    add_clicked = true;
-                }
+                add_clicked = secondary_button(ui, "+ Add rule").clicked();
             },
             |ui| {
                 if self.config.app_rules.is_empty() {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(12.0);
-                        ui.label(
-                            RichText::new("No rules yet")
-                                .size(17.0)
-                                .strong()
-                                .color(TEXT_MUTED),
-                        );
-                        ui.label(
-                            RichText::new(
-                                "Add an executable path to route new windows and optionally bind a launch hotkey.",
-                            )
-                            .size(14.0)
-                            .color(TEXT_MUTED),
-                        );
-                        ui.add_space(12.0);
-                    });
-                } else {
-                    let row_width = ui.available_width();
-                    let item_spacing = ui.spacing().item_spacing.x;
-                    let row_height = APP_RULE_ROW_HEIGHT;
-                    let field_width = app_rule_executable_width(row_width, item_spacing);
+                    ui.label(RichText::new("No rules yet.").color(TEXT_MUTED));
+                    return;
+                }
+                let fixed = [
+                    CONTROL_HEIGHT,
+                    APP_RULE_WORKSPACE_WIDTH,
+                    APP_RULE_HOTKEY_WIDTH,
+                    APP_RULE_LAYOUT_WIDTH,
+                    CONTROL_HEIGHT,
+                ];
+                let field = remaining_width(ui, &fixed, 1);
+                table_row(ui, false, |ui| {
+                    header_cell(ui, field, "Executable");
+                    header_cell(ui, CONTROL_HEIGHT, "");
+                    header_cell(ui, APP_RULE_WORKSPACE_WIDTH, "Workspace");
+                    header_cell(ui, APP_RULE_HOTKEY_WIDTH, "Hotkey");
+                    header_cell(ui, APP_RULE_LAYOUT_WIDTH, "Windows");
+                });
+                for (idx, rule) in self.config.app_rules.iter_mut().enumerate() {
+                    table_row(ui, is_striped(idx as u32), |ui| {
+                        text_field(ui, field, &mut rule.executable, r"C:\Apps\app.exe");
+                        if let Some(action) = executable_picker_button(ui, idx) {
+                            picker_action = Some((idx, action));
+                        }
 
-                    let mut remove_idx = None;
-                    let mut picker_actions = Vec::new();
+                        let id = egui::Id::new(("app_rule_workspace", idx));
+                        let mut workspace = ui.data_mut(|data| {
+                            data.get_temp_mut_or_insert_with(id, || {
+                                rule.workspace.map(|ws| ws.to_string()).unwrap_or_default()
+                            })
+                            .clone()
+                        });
+                        let width = APP_RULE_WORKSPACE_WIDTH;
+                        if text_field(ui, width, &mut workspace, "none").changed() {
+                            rule.workspace = workspace.trim().parse().ok();
+                            ui.data_mut(|data| data.insert_temp(id, workspace));
+                        }
 
-                    egui::Grid::new("app_rules_grid")
-                        .num_columns(APP_RULE_ROW_COLUMNS as usize)
-                        .spacing([item_spacing, 4.0])
-                        .min_col_width(0.0)
-                        .min_row_height(APP_RULE_ROW_HEIGHT)
-                        .striped(true)
-                        .show(ui, |ui| {
-                            ui.add_sized(
-                                [field_width, row_height],
-                                egui::Label::new(column_header("Executable")),
-                            );
-                            ui.add_sized([APP_RULE_BROWSE_WIDTH, row_height], egui::Label::new(""));
-                            ui.add_sized(
-                                [APP_RULE_WORKSPACE_WIDTH, row_height],
-                                egui::Label::new(column_header("Move to Workspace")),
-                            );
-                            ui.add_sized(
-                                [APP_RULE_HOTKEY_WIDTH, row_height],
-                                egui::Label::new(column_header("Hotkey")),
-                            );
-                            ui.add_sized(
-                                [APP_RULE_LAYOUT_WIDTH, row_height],
-                                egui::Label::new(column_header("Windows")),
-                            );
-                            ui.add_sized([APP_RULE_REMOVE_WIDTH, row_height], egui::Label::new(""));
-                            ui.end_row();
+                        let width = APP_RULE_HOTKEY_WIDTH;
+                        text_field(ui, width, &mut rule.launch_hotkey, "e.g. Win+D");
 
-                            for (idx, rule) in self.config.app_rules.iter_mut().enumerate() {
-                                app_rule_centered_cell(ui, field_width, |ui| {
-                                    ui.add_sized(
-                                        [ui.available_width(), APP_RULE_FIELD_HEIGHT],
-                                        egui::TextEdit::singleline(&mut rule.executable)
-                                            .hint_text(r"C:\Apps\app.exe"),
-                                    );
-                                });
-                                let browse_size = Vec2::splat(APP_RULE_DELETE_BUTTON_SIZE);
-                                if let Some(action) =
-                                    app_rule_centered_cell(ui, APP_RULE_DELETE_BUTTON_SIZE, |ui| {
-                                        executable_picker_button(ui, idx, browse_size)
-                                    })
-                                {
-                                    picker_actions.push((idx, action));
-                                }
-                                app_rule_centered_cell(ui, APP_RULE_WORKSPACE_WIDTH, |ui| {
-                                    let id = ui.id().with(("app_rule_workspace", idx));
-                                    let mut workspace_text = ui.memory_mut(|mem| {
-                                        mem.data
-                                            .get_temp_mut_or_insert_with(id, || {
-                                                rule.workspace
-                                                    .map(|ws| ws.to_string())
-                                                    .unwrap_or_default()
-                                            })
-                                            .clone()
-                                    });
-                                    let response = ui.add_sized(
-                                        [ui.available_width(), APP_RULE_FIELD_HEIGHT],
-                                        egui::TextEdit::singleline(&mut workspace_text)
-                                            .hint_text("none")
-                                            .horizontal_align(egui::Align::Center),
-                                    );
-                                    if response.changed() {
-                                        ui.memory_mut(|mem| {
-                                            *mem.data.get_temp_mut_or(id, workspace_text.clone()) =
-                                                workspace_text.clone();
-                                        });
-                                        let trimmed = workspace_text.trim();
-                                        rule.workspace = if trimmed.is_empty() {
-                                            None
-                                        } else {
-                                            trimmed.parse().ok()
-                                        };
+                        table_cell(ui, APP_RULE_LAYOUT_WIDTH, |ui| {
+                            let label = |floating| if floating { "Floating" } else { "Tiled" };
+                            egui::ComboBox::from_id_salt(("app_rule_layout", idx))
+                                .width(APP_RULE_LAYOUT_WIDTH)
+                                .selected_text(label(rule.floating))
+                                .show_ui(ui, |ui| {
+                                    for value in [false, true] {
+                                        ui.selectable_value(
+                                            &mut rule.floating,
+                                            value,
+                                            label(value),
+                                        );
                                     }
                                 });
-                                app_rule_centered_cell(ui, APP_RULE_HOTKEY_WIDTH, |ui| {
-                                    ui.add_sized(
-                                        [ui.available_width(), APP_RULE_FIELD_HEIGHT],
-                                        egui::TextEdit::singleline(&mut rule.launch_hotkey)
-                                            .hint_text("e.g. Win+D")
-                                            .horizontal_align(egui::Align::Center),
-                                    );
-                                });
-                                app_rule_centered_cell(ui, APP_RULE_LAYOUT_WIDTH, |ui| {
-                                    let label =
-                                        |floating| if floating { "Floating" } else { "Tiled" };
-                                    egui::ComboBox::from_id_salt(("app_rule_layout", idx))
-                                        .width(ui.available_width())
-                                        .selected_text(label(rule.floating))
-                                        .show_ui(ui, |ui| {
-                                            for value in [false, true] {
-                                                ui.selectable_value(
-                                                    &mut rule.floating,
-                                                    value,
-                                                    label(value),
-                                                );
-                                            }
-                                        });
-                                });
-                                ui.allocate_ui_with_layout(
-                                    Vec2::new(APP_RULE_REMOVE_WIDTH, APP_RULE_ROW_HEIGHT),
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.add_space(APP_RULE_DELETE_TRAILING_PAD);
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new("\u{1F5D1}")
-                                                        .size(16.0)
-                                                        .color(ERROR),
-                                                )
-                                                .fill(Color32::TRANSPARENT)
-                                                .stroke(Stroke::new(1.0, BORDER))
-                                                .min_size(Vec2::splat(APP_RULE_DELETE_BUTTON_SIZE)),
-                                            )
-                                            .on_hover_text("Delete rule")
-                                            .clicked()
-                                        {
-                                            remove_idx = Some(idx);
-                                        }
-                                    },
-                                );
-                                ui.end_row();
-                            }
                         });
-
-                    for (idx, action) in picker_actions {
-                        self.run_picker_action(PickerTarget::AppRule(idx), action);
-                    }
-
-                    if let Some(idx) = remove_idx {
-                        self.config.app_rules.remove(idx);
-                    }
+                        if delete_button(ui, true, "Delete rule") {
+                            remove_idx = Some(idx);
+                        }
+                    });
                 }
             },
         );
 
+        if let Some((idx, action)) = picker_action {
+            self.run_picker_action(PickerTarget::AppRule(idx), action);
+        }
+        if let Some(idx) = remove_idx {
+            self.config.app_rules.remove(idx);
+            // The texts of the workspaces belong to the rows, which moved.
+            ui.data_mut(|data| {
+                for row in idx..=self.config.app_rules.len() {
+                    data.remove::<String>(egui::Id::new(("app_rule_workspace", row)));
+                }
+            });
+        }
         if add_clicked {
             self.config.app_rules.push(AppRule {
                 executable: String::new(),
@@ -1373,7 +1090,7 @@ impl SettingsApp {
                 egui::Frame::new()
                     .fill(SURFACE)
                     .stroke(Stroke::new(1.0, BORDER))
-                    .inner_margin(Margin::symmetric(24, 14)),
+                    .inner_margin(Margin::symmetric(PAGE_MARGIN, 14)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -1488,6 +1205,7 @@ fn build_app_visuals() -> egui::Visuals {
     visuals.faint_bg_color = SURFACE_ELEVATED;
     visuals.widgets.noninteractive.bg_fill = SURFACE;
     visuals.widgets.inactive.bg_fill = SURFACE_ELEVATED;
+    visuals.widgets.inactive.weak_bg_fill = SURFACE_ELEVATED;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     visuals.widgets.hovered.bg_fill = Color32::from_rgb(48, 54, 64);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT.gamma_multiply(0.45));
@@ -1575,32 +1293,154 @@ fn section_card_with_action<R>(
         .fill(SURFACE)
         .stroke(Stroke::new(1.0, BORDER))
         .corner_radius(CornerRadius::same(12))
-        .inner_margin(Margin::same(18))
+        .inner_margin(Margin {
+            top: CARD_TITLE_PADDING,
+            ..Margin::same(CARD_PADDING)
+        })
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(title)
-                        .size(17.0)
-                        .strong()
-                        .color(Color32::WHITE),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(HEADER_ACTION_TRAILING_MARGIN);
-                    header_action(ui);
-                });
-            });
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+
+            // As high with a button as without one.
+            let size = Vec2::new(ui.available_width(), CONTROL_HEIGHT);
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let mut header = centered_child(ui, rect);
+            header.label(
+                RichText::new(title)
+                    .size(17.0)
+                    .strong()
+                    .color(Color32::WHITE),
+            );
+            header.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center),
+                header_action,
+            );
+
             if !subtitle.is_empty() {
                 ui.add_space(4.0);
                 ui.label(RichText::new(subtitle).size(14.0).color(TEXT_MUTED));
-                ui.add_space(14.0);
-            } else {
-                ui.add_space(12.0);
             }
-            ui.separator();
-            ui.add_space(12.0);
+            ui.add_space(CARD_SEPARATOR_GAP);
+            ui.add(egui::Separator::default().spacing(1.0));
+            ui.add_space(CARD_SEPARATOR_GAP);
+            ui.spacing_mut().item_spacing.y = CARD_CONTENT_GAP;
             add_contents(ui)
         })
         .inner
+}
+
+/// For controls of `CONTROL_HEIGHT`, side by side and centered vertically.
+fn centered_child(ui: &mut egui::Ui, rect: egui::Rect) -> egui::Ui {
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    // Sliders and lists start with this height and would otherwise grow downwards.
+    child.spacing_mut().interact_size.y = CONTROL_HEIGHT;
+    child.spacing_mut().button_padding.y = 6.0;
+    // Or the line of a slider could not be seen in a striped row.
+    child.visuals_mut().widgets.inactive.bg_fill = BORDER;
+    child
+}
+
+fn is_striped(row: u32) -> bool {
+    row % 2 == 0
+}
+
+/// A row as wide as its card, so that all tables have the same margins.
+fn table_row<R>(
+    ui: &mut egui::Ui,
+    striped: bool,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    // Rows touch each other.
+    let spacing = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
+    let size = Vec2::new(ui.available_width(), TABLE_ROW_HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.spacing_mut().item_spacing.y = spacing;
+    if striped {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), SURFACE_ELEVATED);
+    }
+    add_contents(&mut centered_child(
+        ui,
+        rect.shrink2(Vec2::new(TABLE_ROW_PADDING, 0.0)),
+    ))
+}
+
+fn table_cell<R>(
+    ui: &mut egui::Ui,
+    width: f32,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let size = Vec2::new(width, TABLE_ROW_HEIGHT);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    add_contents(&mut centered_child(ui, rect))
+}
+
+fn header_cell(ui: &mut egui::Ui, width: f32, text: &str) {
+    let text = RichText::new(text).size(13.0).strong().color(TEXT_MUTED);
+    table_cell(ui, width, |ui| ui.add(egui::Label::new(text).truncate()));
+}
+
+fn label_cell(ui: &mut egui::Ui, width: f32, text: &str) {
+    let text = RichText::new(text).color(Color32::WHITE);
+    table_cell(ui, width, |ui| ui.add(egui::Label::new(text).truncate()));
+}
+
+fn text_field(ui: &mut egui::Ui, width: f32, text: &mut String, hint: &str) -> egui::Response {
+    table_cell(ui, width, |ui| {
+        ui.add_sized(
+            [width, CONTROL_HEIGHT],
+            egui::TextEdit::singleline(text)
+                .hint_text(hint)
+                .margin(Margin::symmetric(8, 4))
+                .vertical_align(egui::Align::Center),
+        )
+    })
+}
+
+fn slider_cells(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut u32,
+    range: std::ops::RangeInclusive<u32>,
+) {
+    label_cell(ui, label_width(ui), label);
+    ui.spacing_mut().interact_size.x = SLIDER_VALUE_WIDTH;
+    ui.spacing_mut().slider_width =
+        (ui.available_width() - SLIDER_VALUE_WIDTH - ui.spacing().item_spacing.x).max(40.0);
+    ui.add(egui::Slider::new(value, range).suffix(" px"));
+}
+
+/// Returns true when clicked.
+fn delete_button(ui: &mut egui::Ui, enabled: bool, hover_text: &str) -> bool {
+    table_cell(ui, CONTROL_HEIGHT, |ui| {
+        ui.spacing_mut().button_padding = Vec2::ZERO;
+        let color = if enabled { ERROR } else { TEXT_MUTED };
+        ui.add_enabled(
+            enabled,
+            egui::Button::new(RichText::new("\u{1F5D1}").size(16.0).color(color))
+                .fill(Color32::TRANSPARENT)
+                .stroke(Stroke::new(1.0_f32, BORDER))
+                .min_size(Vec2::splat(CONTROL_HEIGHT)),
+        )
+        .on_hover_text(hover_text)
+        .clicked()
+    })
+}
+
+/// The first column of tables with a name in each row, the same in all of them.
+fn label_width(ui: &egui::Ui) -> f32 {
+    (ui.available_width() * 0.35).min(LABEL_MAX_WIDTH)
+}
+
+/// Of each of the `count` columns that share what the `fixed` ones leave free in a row.
+fn remaining_width(ui: &egui::Ui, fixed: &[f32], count: usize) -> f32 {
+    let gaps = (fixed.len() + count - 1) as f32 * ui.spacing().item_spacing.x;
+    let free = ui.available_width() - 2.0 * TABLE_ROW_PADDING - fixed.iter().sum::<f32>() - gaps;
+    (free / count as f32).max(40.0)
 }
 
 fn tab_button(ui: &mut egui::Ui, active: &mut SettingsTab, tab: SettingsTab, label: &str) {
@@ -1646,105 +1486,18 @@ fn badge(ui: &mut egui::Ui, text: String, color: Color32) {
         });
 }
 
-fn column_header(text: &str) -> RichText {
-    RichText::new(text).size(13.0).strong().color(TEXT_MUTED)
-}
-
-/// Allocates an app-rule grid cell of the standard row height and vertically
-/// centers `add_contents` (sized to `APP_RULE_FIELD_HEIGHT`) within it.
-fn app_rule_centered_cell<R>(
-    ui: &mut egui::Ui,
-    width: f32,
-    add_contents: impl FnOnce(&mut egui::Ui) -> R,
-) -> R {
-    let (_id, rect) = ui.allocate_space(Vec2::new(width, APP_RULE_ROW_HEIGHT));
-    let mut child_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    add_contents(&mut child_ui)
-}
-
-fn app_rule_executable_width(row_width: f32, item_spacing: f32) -> f32 {
-    let fixed = APP_RULE_BROWSE_WIDTH
-        + APP_RULE_WORKSPACE_WIDTH
-        + APP_RULE_HOTKEY_WIDTH
-        + APP_RULE_LAYOUT_WIDTH
-        + APP_RULE_REMOVE_WIDTH
-        + item_spacing * (APP_RULE_ROW_COLUMNS - 1.0);
-    (row_width - fixed).max(120.0)
-}
-
-fn hotkey_binding_width(row_width: f32, item_spacing: f32) -> f32 {
-    let fixed = HOTKEY_WORKSPACE_WIDTH
-        + HOTKEY_ICON_WIDTH
-        + HOTKEY_DELETE_WIDTH
-        + item_spacing * (HOTKEY_ROW_COLUMNS - 1.0);
-    ((row_width - fixed) / 2.0).max(120.0)
-}
-
-fn hotkey_grid_cell(
-    ui: &mut egui::Ui,
-    size: impl Into<Vec2>,
-    add_contents: impl FnOnce(&mut egui::Ui),
-) {
-    let size: Vec2 = size.into();
-    let (_id, rect) = ui.allocate_space(size);
-
-    let mut child_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect)
-            .layout(egui::Layout::left_to_right(egui::Align::Center)),
-    );
-    egui::Frame::NONE
-        .inner_margin(Margin::symmetric(0, HOTKEY_ROW_VERTICAL_PADDING))
-        .show(&mut child_ui, add_contents);
-}
-
-fn hotkey_binding_field(
-    ui: &mut egui::Ui,
-    width: f32,
-    row_height: f32,
-    binding: String,
-    hint: &str,
-    on_change: impl FnOnce(String),
-) {
-    let field_height = ui.spacing().interact_size.y;
-    hotkey_grid_cell(ui, Vec2::new(width, row_height), |ui| {
-        let mut text = binding;
-        let inner = ui.available_rect_before_wrap();
-        let top = inner.center().y - field_height * 0.5 + HOTKEY_BINDING_FIELD_Y_OFFSET;
-        let response = ui.put(
-            egui::Rect::from_min_size(
-                egui::pos2(inner.min.x, top),
-                egui::vec2(width, field_height),
-            ),
-            egui::TextEdit::singleline(&mut text).hint_text(hint),
-        );
-        if response.changed() {
-            on_change(text);
-        }
-    });
-}
-
-fn executable_picker_button(
-    ui: &mut egui::Ui,
-    rule_idx: usize,
-    size: Vec2,
-) -> Option<ExecutablePickerAction> {
+fn executable_picker_button(ui: &mut egui::Ui, rule_idx: usize) -> Option<ExecutablePickerAction> {
     let popup_id = ui.id().with(("exe_picker", rule_idx));
-    let prev_padding = ui.spacing().button_padding;
-    ui.spacing_mut().button_padding = APP_RULE_BROWSE_BUTTON_PADDING;
-    let response = ui
-        .add(
+    let response = table_cell(ui, CONTROL_HEIGHT, |ui| {
+        ui.spacing_mut().button_padding = APP_RULE_BROWSE_BUTTON_PADDING;
+        ui.add(
             egui::Button::new(RichText::new("...").size(16.0).color(ACCENT).strong())
                 .fill(SURFACE_ELEVATED)
                 .stroke(Stroke::new(1.0, BORDER))
-                .min_size(size),
+                .min_size(Vec2::splat(CONTROL_HEIGHT)),
         )
-        .on_hover_text("Select executable");
-    ui.spacing_mut().button_padding = prev_padding;
+        .on_hover_text("Select executable")
+    });
 
     if response.clicked() {
         ui.memory_mut(|mem| mem.toggle_popup(popup_id));
@@ -2033,6 +1786,8 @@ pub fn run_standalone() -> Result<(), eframe::Error> {
     })?;
 
     let mut viewport = egui::ViewportBuilder::default()
+        // Narrower, the buttons of the app rules would be cut off.
+        .with_min_inner_size([640.0, 400.0])
         .with_inner_size([config.settings_window.width, config.settings_window.height])
         .with_title(SETTINGS_WINDOW_TITLE);
     if let Some(icon) = load_app_icon() {

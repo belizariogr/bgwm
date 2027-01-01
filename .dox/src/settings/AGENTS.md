@@ -34,9 +34,13 @@ The `egui` window, in its own process, where the user configures BGWM.
 - **Key remaps have their own tab and are one list, and an empty new key disables the key** (user). It also replaced the section
   for the Start menu hotkey.
 
+- **All cards have the same margins, header height and row height, and tables fill the card** (user: they must be
+  symmetric). Rejected: `egui::Grid`, as its stripes end where the contents do and wide contents widened the card.
+
 ## Work Guidance
 
-- Build sections with `section_card` and rows with the grid helpers, so that tabs look alike.
+- Build sections with `section_card` and tables with `table_row` and its cells. Widths come from
+  `remaining_width`, and sizes from the constants at the top of `mod.rs`.
 
 ## Verification
 
