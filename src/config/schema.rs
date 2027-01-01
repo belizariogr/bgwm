@@ -56,11 +56,12 @@ pub struct AppRule {
     pub launch_hotkey: String,
 }
 
-/// A key or combo that types another one.
+/// Moves what a key or combo does to another one.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KeyRemap {
+    /// Does nothing any more, unless the function of another key moves here.
     pub from: String,
-    /// Empty: `from` does nothing.
+    /// Does what `from` did. Empty: nothing does.
     #[serde(default)]
     pub to: String,
 }
@@ -408,7 +409,11 @@ impl Config {
                 .values()
                 .chain(self.move_hotkeys.values())
                 .chain(self.window_hotkeys.values())
-                .chain(self.key_remaps.iter().map(|remap| &remap.from))
+                .chain(
+                    self.key_remaps
+                        .iter()
+                        .flat_map(|remap| [&remap.from, &remap.to]),
+                )
                 .chain(self.app_rules.iter().map(|rule| &rule.launch_hotkey))
                 .any(|used| Hotkey::parse(used).ok() == default);
             let hotkey = if is_used {
@@ -421,25 +426,20 @@ impl Config {
         }
     }
 
-    /// What each key types instead; `None` is nothing.
+    /// What each pressed key types instead; `None` is nothing.
     pub fn remap_bindings(&self) -> Result<Vec<(Hotkey, Option<Hotkey>)>, ConfigError> {
         let parse = |text: &str| {
             Hotkey::parse_key(text)
                 .map_err(|e| ConfigError::Validation(format!("invalid key remap \"{text}\": {e}")))
         };
-        self.key_remaps
-            .iter()
-            .map(|remap| {
-                let from = parse(&remap.from)?;
-                if remap.to.trim().is_empty() {
-                    if from.is_essential() {
-                        return Err(ConfigError::Validation(format!(
-                            "{} cannot be disabled: it is needed for typing",
-                            remap.from
-                        )));
-                    }
-                    return Ok((from, None));
-                }
+        let mut moved = Vec::new();
+        let mut bindings = Vec::new();
+        for remap in &self.key_remaps {
+            let from = parse(&remap.from)?;
+            if moved.contains(&from) {
+                return Err(ConfigError::Validation(format!("{from} is remapped twice")));
+            }
+            if !remap.to.trim().is_empty() {
                 let to = parse(&remap.to)?;
                 if from == to {
                     return Err(ConfigError::Validation(format!(
@@ -447,9 +447,30 @@ impl Config {
                         remap.from
                     )));
                 }
-                Ok((from, Some(to)))
-            })
-            .collect()
+                bindings.push((to, Some(from.clone())));
+            }
+            moved.push(from);
+        }
+        let is_typed = |key: &Hotkey| {
+            bindings
+                .iter()
+                .any(|(_, typed)| typed.as_ref() == Some(key))
+        };
+        let essential = moved
+            .iter()
+            .chain(bindings.iter().map(|(pressed, _)| pressed))
+            .find(|key| key.is_essential() && !is_typed(key));
+        if let Some(key) = essential {
+            return Err(ConfigError::Validation(format!(
+                "no key would do what {key} does, which is needed for typing: remap {key} to another key too"
+            )));
+        }
+        for from in moved {
+            if !bindings.iter().any(|(pressed, _)| *pressed == from) {
+                bindings.push((from, None));
+            }
+        }
+        Ok(bindings)
     }
 
     /// Empty if it is turned off.
@@ -642,28 +663,46 @@ mod tests {
             ("CapsLock", ""),
             ("A", "B"),
             ("B", "A"),
-            ("F1", "Win+1"),
             ("Win", "Win+Space"),
-            ("Win+Space", "Win"),
         ]);
         config.validate().unwrap();
-        assert_eq!(config.remap_bindings().unwrap().len(), 7);
         let json = serde_json::to_string(&config).unwrap();
         assert_eq!(serde_json::from_str::<Config>(&json).unwrap(), config);
         // Twice, used for something else, wrong, to itself, or needed for typing.
         for wrong in [
             &[("Win+H", ""), ("win+h", "F1")][..],
+            &[("F1", "F3"), ("F2", "F3")],
             &[("Win+1", "F1")],
+            &[("F1", "Win+1")],
             &[("Win+", "F1")],
             &[("", "F1")],
             &[("F1", "Ctrl")],
             &[("F1", "f1")],
             &[("A", "")],
             &[("Shift+A", "")],
-            &[("Enter", "")],
+            &[("CapsLock", "Escape")],
         ] {
             assert!(with_remaps(wrong).validate().is_err(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn remap_moves_the_function_of_a_key() {
+        let key = |text| Hotkey::parse_key(text).unwrap();
+        let bindings = |remaps| with_remaps(remaps).remap_bindings().unwrap();
+        assert_eq!(
+            bindings(&[("Win", "Win+Space"), ("Win+H", "")]),
+            [
+                (key("Win+Space"), Some(key("Win"))),
+                (key("Win"), None),
+                (key("Win+H"), None),
+            ]
+        );
+        // Swapped: both still do something.
+        assert_eq!(
+            bindings(&[("A", "B"), ("B", "A")]),
+            [(key("B"), Some(key("A"))), (key("A"), Some(key("B")))]
+        );
     }
 
     #[test]

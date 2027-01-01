@@ -77,7 +77,7 @@ Default bindings:
 | Grow or shrink a tile | `Win+Shift++` / `Win+Shift+-` |
 
 
-Under **Settings > Hotkeys > Key remaps** a key or combo can type another one, such as `CapsLock` to `Escape`, or nothing, such as `Win+H` with an empty target. `Win` alone is also a key: to open the Start menu only with `Win+Space`, map `Win+Space` to `Win`, and `Win` to nothing. A held key is typed repeatedly, not held down, which some games notice. While a window running as administrator is focused, remaps work only if BGWM runs as administrator too.
+Under **Settings > Hotkeys > Key remaps** you can move what a key or combo does to another one. `Win` to `Win+Space`: only `Win+Space` opens the Start menu, and `Win` alone does nothing. Leave the new key empty to disable the original, such as `Win+H`. To swap two keys, add both directions. A held key is typed repeatedly, not held down, which some games notice. While a window running as administrator is focused, remaps work only if BGWM runs as administrator too.
 
 Example config fragment:
 

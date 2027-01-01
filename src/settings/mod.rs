@@ -654,7 +654,7 @@ impl SettingsApp {
         section_card_with_action(
             ui,
             "Key remaps",
-            "The first key or combo types the second one instead. Leave the second one empty to disable the first. Win alone is also a key: Win+Space to Win opens the Start menu with Win+Space.",
+            "Moves what a key or combo does to another one; the original then does nothing. Win to Win+Space: only Win+Space opens the Start menu. Leave the new key empty to disable the original.",
             |ui| {
                 add_clicked = secondary_button(ui, "+ Add remap").clicked();
             },
@@ -667,10 +667,10 @@ impl SettingsApp {
                 for (idx, remap) in self.config.key_remaps.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         let from = remap.from.clone();
-                        hotkey_binding_field(ui, width, GRID_ROW_HEIGHT, from, "e.g. CapsLock", |text| remap.from = text);
+                        hotkey_binding_field(ui, width, GRID_ROW_HEIGHT, from, "key, e.g. Win", |text| remap.from = text);
                         ui.label(RichText::new("to").color(TEXT_MUTED));
                         let to = remap.to.clone();
-                        hotkey_binding_field(ui, width, GRID_ROW_HEIGHT, to, "nothing (disabled)", |text| remap.to = text);
+                        hotkey_binding_field(ui, width, GRID_ROW_HEIGHT, to, "new key, or empty to disable", |text| remap.to = text);
                         let remove =
                             egui::Button::new(RichText::new("\u{1F5D1}").size(16.0).color(ERROR))
                                 .fill(Color32::TRANSPARENT)

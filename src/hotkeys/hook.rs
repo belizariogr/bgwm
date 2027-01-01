@@ -129,20 +129,14 @@ impl Keys {
     }
 
     /// Instead of a remapped combo. `target` is never remapped again, so two keys can be swapped.
-    fn remap(&self, target: Option<KeyCombo>) -> Decision {
+    fn remap(target: Option<KeyCombo>) -> Decision {
         let Some(target) = target else {
             return Decision::Swallow;
         };
         if target == WIN_ALONE {
             return Decision::Return(WindowsAction::StartMenu);
         }
-        match self.action(target) {
-            Some(action) if !matches!(action, HotkeyAction::Remap(_)) => Decision::Fire {
-                action: action.clone(),
-                deliver: false,
-            },
-            _ => Decision::Return(WindowsAction::Type(target)),
-        }
+        Decision::Return(WindowsAction::Type(target))
     }
 
     /// `is_down` is the state of a key according to Windows, before this event.
@@ -203,7 +197,7 @@ impl Keys {
             if key == vk && time.wrapping_sub(last) <= REPEAT_WINDOW_MS {
                 self.repeating = Some((vk, time));
                 if let Some(HotkeyAction::Remap(target)) = self.action((pressed, vk)) {
-                    return match self.remap(*target) {
+                    return match Self::remap(*target) {
                         Decision::Return(WindowsAction::Type((modifiers, key)))
                             if !modifiers.win || win_key::may_repeat(key) =>
                         {
@@ -227,7 +221,7 @@ impl Keys {
                 self.repeating = Some((vk, time));
                 self.fired.insert(vk);
                 self.hidden.insert(vk);
-                self.remap(target)
+                Self::remap(target)
             }
             Some(action) => {
                 self.repeating = Some((vk, time));
@@ -273,7 +267,7 @@ impl Keys {
                 return Some(Decision::Swallow);
             }
             return Some(match self.bindings.get(&WIN_ALONE) {
-                Some(HotkeyAction::Remap(target)) => self.remap(*target),
+                Some(HotkeyAction::Remap(target)) => Self::remap(*target),
                 _ => Decision::Return(WindowsAction::StartMenu),
             });
         }
@@ -911,15 +905,6 @@ mod tests {
         }
         assert_eq!(keys.on_key(KEY_1, false, 510, none), Decision::Swallow);
         assert_eq!(keys.on_key(KEY_2, true, 520, none), Decision::Pass);
-    }
-
-    #[test]
-    fn remap_to_a_hotkey_of_ours_runs_it_once() {
-        let mut keys = keys();
-        let to = HotkeyAction::Remap(Some((WIN, KEY_1)));
-        keys.bindings.insert((Modifiers::NONE, KEY_E), to);
-        assert_eq!(keys.on_key(KEY_E, true, 0, none), fire(1));
-        assert_eq!(keys.on_key(KEY_E, true, 500, none), Decision::Swallow);
     }
 
     #[test]

@@ -31,7 +31,7 @@ The `egui` window, in its own process, where the user configures BGWM.
 - **All hotkeys that act on windows are in one section, Application hotkeys** (user), not one section for
   each. It lists `WindowCommand::ALL`.
 
-- **Key remaps are one list, and an empty target disables the key** (user). It also replaced the section
+- **Key remaps are one list, and an empty new key disables the key** (user). It also replaced the section
   for the Start menu hotkey.
 
 ## Work Guidance

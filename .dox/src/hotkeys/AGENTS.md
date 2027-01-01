@@ -52,14 +52,16 @@ working for everything else.
   It works in floating workspaces too. It asks as the close button does, so unsaved work is not lost, and
   never reaches the desktop, where it would ask to shut down.
 
-- **Any key or combo can be remapped to another one, or to nothing** (user). One list for both, instead of a
-  separate list of disabled hotkeys. Keys needed for typing cannot be mapped to nothing, or a typing error
-  in the settings would take a letter from the keyboard.
-- **`Win` alone is a key in remaps** (user), on both sides. `Win+Space` to `Win` and `Win` to nothing replace
-  the separate Start menu hotkey of 1.1.0, whose setting is not converted (user). Other modifiers alone are refused: they always reach Windows.
+- **A remap moves what a key does to another key, or to none** (user). `Win` to `Win+Space`: only `Win+Space`
+  opens the Start menu. This is the opposite of most remappers, where the first key types the second one,
+  which the user found inverted. An empty new key disables the original, so no separate list is needed.
+- **A key needed for typing must stay available somewhere**, or a typing error in the settings would take a
+  letter from the keyboard. So taking `A` as a new key needs a remap of `A` as well.
+- **`Win` alone is a key in remaps** (user), on both sides. That replaces the separate Start menu hotkey of
+  1.1.0, whose setting is not converted (user). Other modifiers alone are refused: they always reach Windows.
 - **Remaps are not registered with `RegisterHotKey`**, only hooked. Registration would also catch the keys that
   another remap types, and two swapped keys would never end. So in elevated windows they need an elevated BGWM.
-- **The target is not remapped again, but runs a BGWM hotkey** with that combo.
+- **What a remap types is not remapped again**, so keys can be swapped.
 - **Each press or auto-repeat types the whole target**, releases included, so nothing stays pressed if a
   key-up is missed. The price: a game sees taps, not a held key.
 
