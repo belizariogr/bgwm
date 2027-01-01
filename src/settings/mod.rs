@@ -556,7 +556,7 @@ impl SettingsApp {
         section_card(
             ui,
             "Application hotkeys",
-            "They act on the focused window of a tiled workspace. Leave one empty to turn it off.",
+            "They act on the focused window of a tiled workspace. In floating ones Windows gets these keys. Leave one empty to turn it off.",
             |ui| {
                 let spacing = ui.spacing().item_spacing.x;
                 let width = hotkey_binding_width(ui.available_width(), spacing);

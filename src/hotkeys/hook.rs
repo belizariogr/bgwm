@@ -95,6 +95,8 @@ enum Decision {
 #[derive(Default)]
 struct Keys {
     bindings: HashMap<KeyCombo, HotkeyAction>,
+    /// Window hotkeys count as not ours, so that Windows can use the same combos.
+    window_hotkeys_off: bool,
     /// Combos registered to us: Windows sends them only to our thread.
     registered: HashSet<KeyCombo>,
     /// Main keys of our combos that are down.
@@ -117,6 +119,12 @@ struct Keys {
 }
 
 impl Keys {
+    fn action(&self, combo: KeyCombo) -> Option<&HotkeyAction> {
+        self.bindings.get(&combo).filter(|action| {
+            !(self.window_hotkeys_off && matches!(action, HotkeyAction::Window(_)))
+        })
+    }
+
     /// `is_down` is the state of a key according to Windows, before this event.
     fn on_key(
         &mut self,
@@ -184,7 +192,7 @@ impl Keys {
         self.repeating = None;
         self.fired.remove(&vk);
         self.hidden.remove(&vk);
-        match self.bindings.get(&(pressed, vk)) {
+        match self.action((pressed, vk)).cloned() {
             Some(action) => {
                 self.repeating = Some((vk, time));
                 self.fired.insert(vk);
@@ -197,10 +205,7 @@ impl Keys {
                 } else {
                     self.hidden.insert(vk);
                 }
-                Decision::Fire {
-                    action: action.clone(),
-                    deliver,
-                }
+                Decision::Fire { action, deliver }
             }
             None if self.is_kept_combo(vk, pressed, win_known) => {
                 self.repeating = Some((vk, time));
@@ -238,10 +243,7 @@ impl Keys {
 
     /// A combo Windows cannot see, as only we know that Win is down.
     fn is_kept_combo(&self, vk: u16, pressed: Modifiers, win_known: bool) -> bool {
-        pressed.win
-            && !win_known
-            && !self.win.is_empty()
-            && !self.bindings.contains_key(&(pressed, vk))
+        pressed.win && !win_known && !self.win.is_empty() && self.action((pressed, vk)).is_none()
     }
 
     /// The hook may have missed key-ups, so nothing is assumed to be down any more.
@@ -332,6 +334,14 @@ impl KeyboardHook {
         STATE.with_borrow_mut(|state| {
             if let Some(state) = state {
                 state.keys.bindings = bindings;
+            }
+        });
+    }
+
+    pub fn set_window_hotkeys(&self, on: bool) {
+        STATE.with_borrow_mut(|state| {
+            if let Some(state) = state {
+                state.keys.window_hotkeys_off = !on;
             }
         });
     }
@@ -549,6 +559,8 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hotkeys::WindowCommand;
+    use crate::tiling::Side;
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_LEFT;
 
     const WIN: Modifiers = Modifiers {
@@ -727,6 +739,28 @@ mod tests {
             keys.on_key(VK_LWIN.0, false, 600, none),
             Decision::Return(WindowsAction::StartMenu)
         );
+    }
+
+    #[test]
+    fn window_hotkeys_that_are_off_belong_to_windows() {
+        let left = VK_LEFT.0;
+        let action = HotkeyAction::Window(WindowCommand::Focus(Side::Left));
+        let mut keys = keys();
+        keys.bindings.insert((WIN, left), action.clone());
+        keys.on_key(VK_LWIN.0, true, 0, none);
+        assert_eq!(
+            keys.on_key(left, true, 10, none),
+            Decision::Fire {
+                action,
+                deliver: false
+            }
+        );
+        keys.on_key(left, false, 20, none);
+
+        keys.window_hotkeys_off = true;
+        assert_eq!(keys.on_key(left, true, 30, none), returned(left, WIN));
+        keys.on_key(left, false, 40, none);
+        assert_eq!(keys.on_key(KEY_1, true, 50, none), fire(1));
     }
 
     #[test]

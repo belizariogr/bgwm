@@ -165,6 +165,7 @@ Each step is committed and tested by the user before the next one starts. Detail
 - [x] Step 5: hotkeys to move a window to another place in the layout and to flip its split
 - [x] Step 6: floating windows always in front of tiled ones, even without the focus
 - [x] Step 7: hotkeys to grow and shrink windows
+- [x] Step 8: hotkeys to select the window to the left, right, above or below
 
 ---
 

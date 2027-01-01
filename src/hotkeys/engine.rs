@@ -55,6 +55,7 @@ pub enum HotkeyEngineError {
 
 enum Command {
     Apply(HotkeyBindings),
+    WindowHotkeys(bool),
     Quit,
 }
 
@@ -134,6 +135,11 @@ impl HotkeyEngine {
         self.send(Command::Apply(bindings));
     }
 
+    /// While off, the combos of window hotkeys go to Windows.
+    pub fn set_window_hotkeys(&self, on: bool) {
+        self.send(Command::WindowHotkeys(on));
+    }
+
     fn send(&self, command: Command) {
         if self.commands.send(command).is_err() {
             warn!("hotkey thread is gone");
@@ -197,6 +203,7 @@ impl EngineThread {
                     while let Ok(command) = commands.try_recv() {
                         match command {
                             Command::Apply(bindings) => newest = Some(bindings),
+                            Command::WindowHotkeys(on) => self.hook.set_window_hotkeys(on),
                             Command::Quit => return,
                         }
                     }

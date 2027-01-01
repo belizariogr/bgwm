@@ -5,6 +5,8 @@ use crate::tiling::Side;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowCommand {
     ToggleFloating,
+    /// Gives the focus to the next window on that side.
+    Focus(Side),
     Move(Side),
     FlipSplit,
     Grow,
@@ -13,8 +15,12 @@ pub enum WindowCommand {
 
 impl WindowCommand {
     /// In the order of the settings window.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 12] = [
         Self::ToggleFloating,
+        Self::Focus(Side::Left),
+        Self::Focus(Side::Right),
+        Self::Focus(Side::Up),
+        Self::Focus(Side::Down),
         Self::Move(Side::Left),
         Self::Move(Side::Right),
         Self::Move(Side::Up),
@@ -28,6 +34,10 @@ impl WindowCommand {
     pub fn key(self) -> &'static str {
         match self {
             Self::ToggleFloating => "toggle_floating",
+            Self::Focus(Side::Left) => "focus_left",
+            Self::Focus(Side::Right) => "focus_right",
+            Self::Focus(Side::Up) => "focus_up",
+            Self::Focus(Side::Down) => "focus_down",
             Self::Move(Side::Left) => "move_left",
             Self::Move(Side::Right) => "move_right",
             Self::Move(Side::Up) => "move_up",
@@ -41,6 +51,10 @@ impl WindowCommand {
     pub fn label(self) -> &'static str {
         match self {
             Self::ToggleFloating => "Switch between floating and tiled",
+            Self::Focus(Side::Left) => "Select window to the left",
+            Self::Focus(Side::Right) => "Select window to the right",
+            Self::Focus(Side::Up) => "Select window above",
+            Self::Focus(Side::Down) => "Select window below",
             Self::Move(Side::Left) => "Move left",
             Self::Move(Side::Right) => "Move right",
             Self::Move(Side::Up) => "Move up",
@@ -55,6 +69,10 @@ impl WindowCommand {
     pub fn default_hotkey(self) -> &'static str {
         match self {
             Self::ToggleFloating => "Win+Shift+F",
+            Self::Focus(Side::Left) => "Win+Left",
+            Self::Focus(Side::Right) => "Win+Right",
+            Self::Focus(Side::Up) => "Win+Up",
+            Self::Focus(Side::Down) => "Win+Down",
             Self::Move(Side::Left) => "Win+Shift+Left",
             Self::Move(Side::Right) => "Win+Shift+Right",
             Self::Move(Side::Up) => "Win+Shift+Up",

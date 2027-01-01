@@ -21,7 +21,7 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
 - Only the current workspace is arranged, each monitor on its own. The others are arranged when the
   user gets there.
 - `arrange` can run at any time: windows already in place are not touched.
-- Windows are never activated. The stacking order only changes to keep floating windows in front.
+- Windows are never activated, except by the hotkeys that select one (`src/app.rs`). The stacking order only changes to keep floating windows in front.
 - Tiled: main windows that can be resized. Everything else floats: fixed size dialogs, windows shown
   on every workspace, the BGWM settings window, and windows that Windows does not let BGWM move.
 
@@ -106,6 +106,10 @@ in the roadmap of the root `AGENTS.md`, Phase 8.
   Dialogs of tiled windows count as floating, or one could stay hidden behind a floating window.
 - **Not while a window is in full screen, nor for a floating window that is maximized or in full screen.**
   It would cover a video or a game, or hide all tiles.
+- **Hotkeys select the nearest tile on one side** (user), with the same search as moving. From a floating
+  window its middle counts, as it covers several tiles. Floating windows are not selected.
+- **They are `Win+arrows`** (user). Snapping has no use in a tiled workspace, and floating ones keep it, as
+  window hotkeys are off there (see `.dox/src/hotkeys/AGENTS.md`).
 - **Hotkeys move a tile by swapping it with the nearest one on that side** (user), also of another
   monitor. Of several equally near, the one that shares most of the edge, then the first.
 - **A hotkey flips the split closest to the window** (user). One whose other part is hidden is skipped.

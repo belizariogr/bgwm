@@ -563,6 +563,27 @@ impl Tiler {
         }
     }
 
+    /// The nearest tile on one side of a window, which may be floating.
+    pub fn next_to(&self, workspace: u128, hwnd: isize, side: Side) -> Option<isize> {
+        let slots = self.slots(workspace);
+        let others = || {
+            slots
+                .iter()
+                .filter(|slot| slot.hwnd != hwnd)
+                .map(|slot| (slot.hwnd, slot.place))
+        };
+        if let Some(own) = slots.iter().find(|slot| slot.hwnd == hwnd) {
+            return neighbor(own.place, side, others());
+        }
+        // A floating window covers several tiles, so its middle counts.
+        let middle = window::visible_bounds(hwnd)?.middle();
+        neighbor(middle, side, others()).or_else(|| {
+            others()
+                .find(|(_, place)| place.overlaps(&middle))
+                .map(|(other, _)| other)
+        })
+    }
+
     /// Swaps a tile with the nearest one on that side, which may be on another monitor. Takes effect
     /// the next time the windows are arranged.
     pub fn move_tile(&mut self, workspace: u128, hwnd: isize, side: Side) {

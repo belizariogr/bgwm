@@ -35,6 +35,17 @@ impl Rect {
             && other.top < self.bottom
     }
 
+    /// The pixel in the middle.
+    pub fn middle(&self) -> Self {
+        let (x, y) = ((self.left + self.right) / 2, (self.top + self.bottom) / 2);
+        Self {
+            left: x,
+            top: y,
+            right: x + 1,
+            bottom: y + 1,
+        }
+    }
+
     /// Two thirds of the width and of the height, in the middle.
     pub fn center(&self) -> Self {
         let (x, y) = ((self.right - self.left) / 6, (self.bottom - self.top) / 6);
@@ -798,6 +809,12 @@ mod tests {
         assert_eq!(next(2, Side::Left), Some(1));
         assert_eq!(next(4, Side::Left), Some(3));
         assert_eq!(next(4, Side::Up), Some(2));
+
+        // From the middle of a floating window over the first two.
+        let middle = rect(300, 100, 900, 300).middle();
+        assert_eq!(middle, rect(600, 200, 601, 201));
+        let all = || places.iter().copied();
+        assert_eq!(neighbor(middle, Side::Right, all()), Some(2));
     }
 
     #[test]

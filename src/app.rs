@@ -100,6 +100,8 @@ pub struct BgwmApp {
     last_config_mtime: Option<SystemTime>,
     tray: Option<TrayController>,
     hotkeys: Option<HotkeyEngine>,
+    /// What the hotkey engine was last told. Window hotkeys are only for tiled workspaces.
+    window_hotkeys_on: bool,
     _desktop_listener: Option<winvd::DesktopEventThread>,
     window_watcher: Option<WindowWatcher>,
     /// Processes whose first main window was already routed by app rules.
@@ -137,6 +139,7 @@ impl BgwmApp {
             last_config_mtime: None,
             tray: None,
             hotkeys: None,
+            window_hotkeys_on: true,
             _desktop_listener: None,
             window_watcher: None,
             routed_processes: HashSet::new(),
@@ -268,6 +271,18 @@ impl BgwmApp {
         }) {
             Ok(engine) => self.hotkeys = Some(engine),
             Err(e) => error!("failed to start hotkey engine: {e}"),
+        }
+    }
+
+    fn update_window_hotkeys(&mut self) {
+        let on = self.is_tiled(self.current_workspace);
+        if let Some(engine) = self
+            .hotkeys
+            .as_ref()
+            .filter(|_| on != self.window_hotkeys_on)
+        {
+            engine.set_window_hotkeys(on);
+            self.window_hotkeys_on = on;
         }
     }
 
@@ -540,6 +555,14 @@ impl BgwmApp {
         };
         match command {
             WindowCommand::ToggleFloating => self.tiler.toggle_floating(workspace, hwnd),
+            WindowCommand::Focus(side) => {
+                if let Some(next) = self.tiler.next_to(workspace, hwnd, side) {
+                    if let Err(e) = virtual_desktop::focus_window(next) {
+                        warn!("failed to select the next window: {e}");
+                    }
+                }
+                return;
+            }
             WindowCommand::Move(side) => self.tiler.move_tile(workspace, hwnd, side),
             WindowCommand::FlipSplit => self.tiler.flip_split(workspace, hwnd),
             WindowCommand::Grow => self.tiler.grow(workspace, hwnd, true),
@@ -1028,6 +1051,7 @@ impl BgwmApp {
 
         self.poll_pending_app_routes();
         self.poll_tiling();
+        self.update_window_hotkeys();
         self.poll_theme_change();
         self.poll_popup_blocker();
         if self.tray_retry_at.is_some_and(|due| due <= Instant::now()) {

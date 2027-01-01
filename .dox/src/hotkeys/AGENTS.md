@@ -49,6 +49,10 @@ working for everything else.
 - **`+` is a separator and also a key**: the last one of `Win++` is the key. A hotkey with `+` or `-`
   also works in the number pad, where they are other keys for Windows.
 
+- **In floating workspaces the combos of window hotkeys go to Windows**, as they would do nothing there
+  and `Win+arrows` snap windows. The hook only ignores them: removing the bindings would rewrite
+  `DisabledHotkeys` at every switch.
+
 ## Work Guidance
 
 - Test Win alone and Win combos by hand after any change here (`docs/testing.md`, Hotkeys).

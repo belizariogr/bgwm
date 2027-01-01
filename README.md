@@ -68,6 +68,7 @@ Default bindings:
 | Switch to workspace N              | `Win+N` (N = 1..9) |
 | Move focused window to workspace N | `Win+Shift+N`      |
 | Switch window between floating and tiled (tiled workspaces) | `Win+Shift+F` |
+| Select the tile to the left, right, above or below | `Win+arrow` |
 | Move tile to the left, right, up or down | `Win+Shift+arrow` |
 | Flip the split of a tile between side by side and stacked | `Win+Shift+O` |
 | Grow or shrink a tile | `Win+Shift++` / `Win+Shift+-` |
